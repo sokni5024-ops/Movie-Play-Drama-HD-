@@ -12,12 +12,10 @@ import {
   ExternalLink,
   X,
   UserPlus,
-  Upload,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { VipPlanKind } from '../../types';
 import { formatCurrencyCents } from '../../utils/rbac';
-import { QrCodeImage, imageFileToDataUrl } from '../QrCodeImage';
 
 type MoneySubTab = 'queue' | 'vip' | 'wallet' | 'coins' | 'referrals' | 'ledgers';
 
@@ -79,31 +77,6 @@ export function AdminMonetizationPanel() {
     referralConfig.maxReferralsPerUser === null || referralConfig.maxReferralsPerUser <= 0
   );
   const [refMaxCap, setRefMaxCap] = useState(referralConfig.maxReferralsPerUser || 100);
-  const [vipQrUploadError, setVipQrUploadError] = useState('');
-  const [walletQrUploadError, setWalletQrUploadError] = useState('');
-
-  const handleUploadQrFile = async (
-    target: 'vip' | 'wallet',
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (target === 'vip') setVipQrUploadError('');
-    else setWalletQrUploadError('');
-
-    const { dataUrl, error } = await imageFileToDataUrl(file);
-    if (!dataUrl) {
-      if (target === 'vip') setVipQrUploadError(error || 'Failed to upload QR image.');
-      else setWalletQrUploadError(error || 'Failed to upload QR image.');
-      return;
-    }
-    if (target === 'vip') {
-      setVipQrDraft((prev) => ({ ...prev, qrImageUrl: dataUrl }));
-    } else {
-      setWalletQrDraft((prev) => ({ ...prev, qrImageUrl: dataUrl }));
-    }
-  };
 
   const pendingCount = paymentRequests.filter((r) => r.status === 'pending').length;
 
@@ -467,7 +440,7 @@ export function AdminMonetizationPanel() {
               e.preventDefault();
               await updateVipQrConfig(vipQrDraft);
             }}
-            className="rounded-xl border border-amber-500/25 bg-[#12121A] p-4 space-y-3.5 h-fit"
+            className="rounded-xl border border-amber-500/25 bg-[#12121A] p-4 space-y-3 h-fit"
           >
             <div className="flex items-center gap-2">
               <QrCode className="h-4 w-4 text-amber-400" />
@@ -478,146 +451,45 @@ export function AdminMonetizationPanel() {
             <p className="text-xs text-[#8E8EA6]">
               Used exclusively for VIP subscription payments (separate from Money Wallet Top-Up QR).
             </p>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                QR Display Title
-              </label>
+            <input
+              value={vipQrDraft.label}
+              onChange={(e) => setVipQrDraft({ ...vipQrDraft, label: e.target.value })}
+              placeholder="QR Display Title"
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <div className="grid grid-cols-2 gap-3">
               <input
-                value={vipQrDraft.label}
-                onChange={(e) => setVipQrDraft({ ...vipQrDraft, label: e.target.value })}
-                placeholder="e.g. VIP Membership QR Desk"
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+                value={vipQrDraft.providerName}
+                onChange={(e) => setVipQrDraft({ ...vipQrDraft, providerName: e.target.value })}
+                placeholder="Bank / Payment Provider"
+                className="rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
               />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                  Bank / Payment Provider (ធនាគារ)
-                </label>
-                <input
-                  value={vipQrDraft.providerName}
-                  onChange={(e) => setVipQrDraft({ ...vipQrDraft, providerName: e.target.value })}
-                  placeholder="e.g. ABA Bank / ACLEDA / KHQR"
-                  className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                  Account Holder Name (ឈ្មោះគណនី / ឈ្មោះកុង)
-                </label>
-                <input
-                  value={vipQrDraft.accountName}
-                  onChange={(e) => setVipQrDraft({ ...vipQrDraft, accountName: e.target.value })}
-                  placeholder="e.g. SORN THANNATHEB"
-                  className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Bank Account Number / Merchant ID (លេខគណនី / លេខកុង)
-              </label>
               <input
-                value={vipQrDraft.accountNumber}
-                onChange={(e) => setVipQrDraft({ ...vipQrDraft, accountNumber: e.target.value })}
-                placeholder="e.g. 001 234 567"
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 font-mono text-xs text-white"
+                value={vipQrDraft.accountName}
+                onChange={(e) => setVipQrDraft({ ...vipQrDraft, accountName: e.target.value })}
+                placeholder="Account Holder Name"
+                className="rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
               />
             </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                VIP QR Image (Upload QR Image or Paste Link)
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={vipQrDraft.qrImageUrl.startsWith('data:image/') ? '' : vipQrDraft.qrImageUrl}
-                  onChange={(e) => {
-                    setVipQrUploadError('');
-                    setVipQrDraft({ ...vipQrDraft, qrImageUrl: e.target.value });
-                  }}
-                  placeholder={
-                    vipQrDraft.qrImageUrl.startsWith('data:image/')
-                      ? 'Uploaded QR image ready (paste URL to replace)'
-                      : 'Paste image URL or Google Drive share link...'
-                  }
-                  className="min-w-0 flex-1 rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>Upload QR</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleUploadQrFile('vip', e)}
-                    className="sr-only"
-                  />
-                </label>
-                {vipQrDraft.qrImageUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setVipQrDraft({ ...vipQrDraft, qrImageUrl: '' })}
-                    className="rounded-lg border border-[#2C2C40] bg-[#181824] px-2.5 py-2 text-xs text-[#A6A6BA] hover:text-rose-400"
-                    title="Remove QR image"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-              {vipQrUploadError && (
-                <p className="mt-1 text-[11px] text-rose-400">{vipQrUploadError}</p>
-              )}
-              <p className="mt-1 text-[10px] text-[#8E8EA6]">
-                Recommended: click <strong className="text-amber-300">Upload QR</strong> directly from your phone or computer so viewers can scan it immediately.
-              </p>
-            </div>
-
-            {/* Live VIP QR Preview */}
-            <div className="rounded-xl border border-[#242436] bg-[#0E0E15] p-3 flex flex-col sm:flex-row items-center gap-3.5">
-              <QrCodeImage
-                src={vipQrDraft.qrImageUrl}
-                alt="VIP QR Preview"
-                sizeClassName="h-28 w-28"
-                fallbackText="No VIP QR uploaded yet"
-                accent="amber"
-                allowZoom={true}
-                caption={vipQrDraft.label || 'VIP Payment QR'}
-              />
-              <div className="min-w-0 flex-1 text-xs space-y-1 text-[#C5C5D6] w-full">
-                <p className="text-[11px] font-bold uppercase tracking-wide text-amber-300">
-                  Live Viewer Preview
-                </p>
-                <p className="truncate">
-                  <span className="text-[#8E8EA6]">Bank:</span>{' '}
-                  <strong className="text-white">{vipQrDraft.providerName || '—'}</strong>
-                </p>
-                <p className="truncate">
-                  <span className="text-[#8E8EA6]">Account Name:</span>{' '}
-                  <strong className="text-white">{vipQrDraft.accountName || '—'}</strong>
-                </p>
-                <p className="truncate font-mono">
-                  <span className="font-sans text-[#8E8EA6]">Account No:</span>{' '}
-                  <strong className="text-amber-300">{vipQrDraft.accountNumber || '—'}</strong>
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Payment Verification Instructions
-              </label>
-              <textarea
-                rows={3}
-                value={vipQrDraft.instructions}
-                onChange={(e) => setVipQrDraft({ ...vipQrDraft, instructions: e.target.value })}
-                placeholder="Payment verification instructions..."
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-              />
-            </div>
-
+            <input
+              value={vipQrDraft.accountNumber}
+              onChange={(e) => setVipQrDraft({ ...vipQrDraft, accountNumber: e.target.value })}
+              placeholder="Account Number / Merchant ID"
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <input
+              value={vipQrDraft.qrImageUrl}
+              onChange={(e) => setVipQrDraft({ ...vipQrDraft, qrImageUrl: e.target.value })}
+              placeholder="VIP QR Image URL (https://... or uploaded data URL)"
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={3}
+              value={vipQrDraft.instructions}
+              onChange={(e) => setVipQrDraft({ ...vipQrDraft, instructions: e.target.value })}
+              placeholder="Payment verification instructions..."
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
             <button
               type="submit"
               className="rounded-lg bg-[#F59E0B] px-4 py-2 text-xs font-bold text-[#0B0B0F] hover:bg-[#D97706]"
@@ -741,7 +613,7 @@ export function AdminMonetizationPanel() {
               e.preventDefault();
               await updateWalletQrConfig(walletQrDraft);
             }}
-            className="rounded-xl border border-emerald-500/25 bg-[#12121A] p-4 space-y-3.5 h-fit"
+            className="rounded-xl border border-emerald-500/25 bg-[#12121A] p-4 space-y-3 h-fit"
           >
             <div className="flex items-center gap-2">
               <QrCode className="h-4 w-4 text-emerald-400" />
@@ -752,146 +624,45 @@ export function AdminMonetizationPanel() {
             <p className="text-xs text-[#8E8EA6]">
               Used exclusively for Money Wallet top-up deposits (kept strictly separate from VIP QR).
             </p>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                QR Display Title
-              </label>
+            <input
+              value={walletQrDraft.label}
+              onChange={(e) => setWalletQrDraft({ ...walletQrDraft, label: e.target.value })}
+              placeholder="QR Display Title"
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <div className="grid grid-cols-2 gap-3">
               <input
-                value={walletQrDraft.label}
-                onChange={(e) => setWalletQrDraft({ ...walletQrDraft, label: e.target.value })}
-                placeholder="e.g. Money Wallet Top-Up QR Desk"
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+                value={walletQrDraft.providerName}
+                onChange={(e) => setWalletQrDraft({ ...walletQrDraft, providerName: e.target.value })}
+                placeholder="Payment Provider"
+                className="rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
               />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                  Bank / Payment Provider (ធនាគារ)
-                </label>
-                <input
-                  value={walletQrDraft.providerName}
-                  onChange={(e) => setWalletQrDraft({ ...walletQrDraft, providerName: e.target.value })}
-                  placeholder="e.g. ABA Bank / ACLEDA / KHQR"
-                  className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                  Account Holder Name (ឈ្មោះគណនី / ឈ្មោះកុង)
-                </label>
-                <input
-                  value={walletQrDraft.accountName}
-                  onChange={(e) => setWalletQrDraft({ ...walletQrDraft, accountName: e.target.value })}
-                  placeholder="e.g. SORN THANNATHEB"
-                  className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Bank Account Number / Merchant ID (លេខគណនី / លេខកុង)
-              </label>
               <input
-                value={walletQrDraft.accountNumber}
-                onChange={(e) => setWalletQrDraft({ ...walletQrDraft, accountNumber: e.target.value })}
-                placeholder="e.g. 001 234 567"
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 font-mono text-xs text-white"
+                value={walletQrDraft.accountName}
+                onChange={(e) => setWalletQrDraft({ ...walletQrDraft, accountName: e.target.value })}
+                placeholder="Account Holder"
+                className="rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
               />
             </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Wallet QR Image (Upload QR Image or Paste Link)
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={walletQrDraft.qrImageUrl.startsWith('data:image/') ? '' : walletQrDraft.qrImageUrl}
-                  onChange={(e) => {
-                    setWalletQrUploadError('');
-                    setWalletQrDraft({ ...walletQrDraft, qrImageUrl: e.target.value });
-                  }}
-                  placeholder={
-                    walletQrDraft.qrImageUrl.startsWith('data:image/')
-                      ? 'Uploaded QR image ready (paste URL to replace)'
-                      : 'Paste image URL or Google Drive share link...'
-                  }
-                  className="min-w-0 flex-1 rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition-colors">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>Upload QR</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleUploadQrFile('wallet', e)}
-                    className="sr-only"
-                  />
-                </label>
-                {walletQrDraft.qrImageUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setWalletQrDraft({ ...walletQrDraft, qrImageUrl: '' })}
-                    className="rounded-lg border border-[#2C2C40] bg-[#181824] px-2.5 py-2 text-xs text-[#A6A6BA] hover:text-rose-400"
-                    title="Remove QR image"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-              {walletQrUploadError && (
-                <p className="mt-1 text-[11px] text-rose-400">{walletQrUploadError}</p>
-              )}
-              <p className="mt-1 text-[10px] text-[#8E8EA6]">
-                Recommended: click <strong className="text-emerald-300">Upload QR</strong> directly from your phone or computer so viewers can scan it immediately.
-              </p>
-            </div>
-
-            {/* Live Wallet QR Preview */}
-            <div className="rounded-xl border border-[#242436] bg-[#0E0E15] p-3 flex flex-col sm:flex-row items-center gap-3.5">
-              <QrCodeImage
-                src={walletQrDraft.qrImageUrl}
-                alt="Money Wallet QR Preview"
-                sizeClassName="h-28 w-28"
-                fallbackText="No Wallet QR uploaded yet"
-                accent="emerald"
-                allowZoom={true}
-                caption={walletQrDraft.label || 'Money Wallet Top-Up QR'}
-              />
-              <div className="min-w-0 flex-1 text-xs space-y-1 text-[#C5C5D6] w-full">
-                <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-400">
-                  Live Viewer Preview
-                </p>
-                <p className="truncate">
-                  <span className="text-[#8E8EA6]">Bank:</span>{' '}
-                  <strong className="text-white">{walletQrDraft.providerName || '—'}</strong>
-                </p>
-                <p className="truncate">
-                  <span className="text-[#8E8EA6]">Account Name:</span>{' '}
-                  <strong className="text-white">{walletQrDraft.accountName || '—'}</strong>
-                </p>
-                <p className="truncate font-mono">
-                  <span className="font-sans text-[#8E8EA6]">Account No:</span>{' '}
-                  <strong className="text-emerald-300">{walletQrDraft.accountNumber || '—'}</strong>
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Deposit Instructions
-              </label>
-              <textarea
-                rows={3}
-                value={walletQrDraft.instructions}
-                onChange={(e) => setWalletQrDraft({ ...walletQrDraft, instructions: e.target.value })}
-                placeholder="Deposit instructions..."
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-              />
-            </div>
-
+            <input
+              value={walletQrDraft.accountNumber}
+              onChange={(e) => setWalletQrDraft({ ...walletQrDraft, accountNumber: e.target.value })}
+              placeholder="Account Number"
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <input
+              value={walletQrDraft.qrImageUrl}
+              onChange={(e) => setWalletQrDraft({ ...walletQrDraft, qrImageUrl: e.target.value })}
+              placeholder="Wallet QR Image URL"
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={3}
+              value={walletQrDraft.instructions}
+              onChange={(e) => setWalletQrDraft({ ...walletQrDraft, instructions: e.target.value })}
+              placeholder="Deposit instructions..."
+              className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
             <button
               type="submit"
               className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"

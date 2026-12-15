@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Shield, Headphones, BellRing, MessageSquareOff, Trash2, Check, Upload, X } from 'lucide-react';
+import { Shield, Headphones, BellRing, MessageSquareOff, Trash2, Check } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { AdminPermission, UserRole } from '../../types';
 import {
@@ -8,7 +8,6 @@ import {
   ROLE_DEFAULT_PERMISSIONS,
   ROLE_LABELS,
 } from '../../utils/rbac';
-import { QrCodeImage, imageFileToDataUrl } from '../QrCodeImage';
 
 type GovSubTab = 'roles' | 'support' | 'broadcast' | 'moderation';
 
@@ -323,84 +322,19 @@ export function AdminGovernancePanel() {
             className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
           />
           <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Support QR Caption
-              </label>
-              <input
-                value={supportDraft.supportQrLabel}
-                onChange={(e) => setSupportDraft({ ...supportDraft, supportQrLabel: e.target.value })}
-                placeholder="Support QR Caption"
-                className="w-full rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#B8B8CC]">
-                Support QR Image (Upload or Link)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  value={
-                    supportDraft.supportQrImageUrl.startsWith('data:image/')
-                      ? ''
-                      : supportDraft.supportQrImageUrl
-                  }
-                  onChange={(e) =>
-                    setSupportDraft({ ...supportDraft, supportQrImageUrl: e.target.value })
-                  }
-                  placeholder={
-                    supportDraft.supportQrImageUrl.startsWith('data:image/')
-                      ? 'Uploaded QR image ready'
-                      : 'Support QR Image URL or Drive link'
-                  }
-                  className="min-w-0 flex-1 rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
-                />
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!file) return;
-                      const { dataUrl } = await imageFileToDataUrl(file);
-                      if (dataUrl) {
-                        setSupportDraft((prev) => ({ ...prev, supportQrImageUrl: dataUrl }));
-                      }
-                    }}
-                    className="sr-only"
-                  />
-                </label>
-                {supportDraft.supportQrImageUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setSupportDraft({ ...supportDraft, supportQrImageUrl: '' })}
-                    className="rounded-lg border border-[#2C2C40] bg-[#181824] px-2 py-2 text-xs text-[#A6A6BA] hover:text-rose-400"
-                    title="Remove QR image"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
+            <input
+              value={supportDraft.supportQrLabel}
+              onChange={(e) => setSupportDraft({ ...supportDraft, supportQrLabel: e.target.value })}
+              placeholder="Support QR Caption"
+              className="rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
+            <input
+              value={supportDraft.supportQrImageUrl}
+              onChange={(e) => setSupportDraft({ ...supportDraft, supportQrImageUrl: e.target.value })}
+              placeholder="Support QR Image URL"
+              className="rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-2 text-xs text-white"
+            />
           </div>
-          {supportDraft.supportQrImageUrl && (
-            <div className="flex items-center gap-3 rounded-xl border border-[#242436] bg-[#0E0E15] p-3">
-              <QrCodeImage
-                src={supportDraft.supportQrImageUrl}
-                alt="Support QR Preview"
-                sizeClassName="h-24 w-24"
-                accent="rose"
-                allowZoom={true}
-                caption={supportDraft.supportQrLabel || 'Support QR'}
-              />
-              <p className="text-xs text-[#A6A6BA]">
-                Live Support QR preview — click Save Support Settings to apply.
-              </p>
-            </div>
-          )}
           <button
             type="submit"
             className="rounded-lg bg-[#E11D48] px-5 py-2 text-xs font-semibold text-white hover:bg-[#BE123C]"

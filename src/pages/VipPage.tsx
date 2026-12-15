@@ -9,17 +9,23 @@ import {
   ShieldCheck,
   X,
   AlertTriangle,
-  Copy,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { formatCurrencyCents } from '../utils/rbac';
 import { VipPlan } from '../types';
-import { QrCodeImage, imageFileToDataUrl } from '../components/QrCodeImage';
 
-async function fileToDataUrl(file: File): Promise<string | null> {
-  const { dataUrl } = await imageFileToDataUrl(file, 1200);
-  return dataUrl;
+function fileToDataUrl(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!file.type.startsWith('image/') || file.size > 1_200_000) {
+      resolve(null);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
 }
 
 export function VipPage() {
@@ -319,71 +325,34 @@ export function VipPage() {
             </div>
 
             <div className="rounded-xl border border-[#28283B] bg-[#0F0F17] p-4 flex flex-col sm:flex-row gap-4 items-center">
-              <QrCodeImage
-                src={vipQrConfig.qrImageUrl}
-                alt="VIP Payment QR"
-                sizeClassName="h-44 w-44"
-                fallbackText={t('vip.adminUploadQr')}
-                accent="amber"
-                allowZoom={true}
-                caption={`${vipQrConfig.label} — ${selectedPlan.name} (${formatCurrencyCents(selectedPlan.priceCents)})`}
-              />
-
-              <div className="w-full flex-1 text-xs space-y-2 text-[#D6D6E3]">
-                <div className="rounded-lg border border-[#26263A] bg-[#151521] p-2.5 space-y-2">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
-                      {t('vip.provider')}
-                    </p>
-                    <p className="font-semibold text-white">{vipQrConfig.providerName || '—'}</p>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-[#222234] pt-2">
-                    <div className="min-w-0">
-                      <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
-                        {t('vip.account')}
-                      </p>
-                      <p className="font-semibold text-white break-words">
-                        {vipQrConfig.accountName || '—'}
-                      </p>
-                    </div>
-                    {vipQrConfig.accountName && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(vipQrConfig.accountName);
-                          showToast('Account name copied');
-                        }}
-                        className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[#2E2E44] bg-[#1C1C2B] px-2 py-1 text-[11px] font-medium text-[#D6D6E3] hover:text-white"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>Copy</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-[#222234] pt-2">
-                    <div className="min-w-0">
-                      <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
-                        {t('vip.numberId')}
-                      </p>
-                      <p className="font-mono text-sm font-bold text-amber-300 break-all">
-                        {vipQrConfig.accountNumber || '—'}
-                      </p>
-                    </div>
-                    {vipQrConfig.accountNumber && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(vipQrConfig.accountNumber);
-                          showToast('Account number copied');
-                        }}
-                        className="shrink-0 inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>Copy</span>
-                      </button>
-                    )}
-                  </div>
+              {vipQrConfig.qrImageUrl ? (
+                <div className="rounded-xl bg-white p-2 shrink-0">
+                  <img
+                    src={vipQrConfig.qrImageUrl}
+                    alt="VIP Payment QR"
+                    className="h-36 w-36 object-contain"
+                  />
                 </div>
+              ) : (
+                <div className="flex h-36 w-36 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-amber-500/40 bg-[#161622] p-3 text-center">
+                  <QrCode className="h-8 w-8 text-amber-400" />
+                  <span className="mt-1.5 text-[11px] text-[#A6A6BA]">
+                    {t('vip.adminUploadQr')}
+                  </span>
+                </div>
+              )}
+
+              <div className="text-xs space-y-1.5 text-[#D6D6E3]">
+                <p>
+                  <strong className="text-white">{t('vip.provider')}</strong> {vipQrConfig.providerName}
+                </p>
+                <p>
+                  <strong className="text-white">{t('vip.account')}</strong> {vipQrConfig.accountName}
+                </p>
+                <p className="font-mono">
+                  <strong className="font-sans text-white">{t('vip.numberId')}</strong>{' '}
+                  {vipQrConfig.accountNumber}
+                </p>
                 <p className="text-[11px] text-[#9E9EB3] leading-relaxed">
                   {vipQrConfig.instructions}
                 </p>
