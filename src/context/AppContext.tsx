@@ -375,7 +375,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPaymentRequests(data.paymentRequests);
     setMoneyTransactions(data.moneyTransactions);
     setCoinTransactions(data.coinTransactions);
-    setCoinRewardClaims(data.coinRewardClaims);
+    setCoinRewardClaims(data.coinRewardClaims || {});
     setAds(data.ads);
     setSponsors(data.sponsors);
     setNotifications(data.notifications);

@@ -11,6 +11,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { isValidMediaUrl } from '../utils/mediaSources';
+import { QrCodeImage } from '../components/QrCodeImage';
 
 export function SupportPage() {
   const { supportConfig, navigate } = useApp();
@@ -134,22 +135,17 @@ export function SupportPage() {
             <span>{supportConfig.supportQrLabel || t('support.scanForSupport')}</span>
           </div>
 
-          {supportConfig.supportQrImageUrl ? (
-            <div className="mt-4 rounded-2xl bg-white p-3">
-              <img
-                src={supportConfig.supportQrImageUrl}
-                alt="Support QR Code"
-                className="h-48 w-48 object-contain"
-              />
-            </div>
-          ) : (
-            <div className="mt-4 flex h-48 w-48 flex-col items-center justify-center rounded-2xl border border-dashed border-[#34344C] bg-[#0F0F17] p-4 text-center">
-              <QrCode className="h-8 w-8 text-[#6E6E85]" />
-              <p className="mt-2 text-xs text-[#8E8EA6]">
-                {t('support.adminUploadQr')}
-              </p>
-            </div>
-          )}
+          <div className="mt-4">
+            <QrCodeImage
+              src={supportConfig.supportQrImageUrl}
+              alt="Support QR Code"
+              sizeClassName="h-48 w-48"
+              fallbackText={t('support.adminUploadQr')}
+              accent="amber"
+              allowZoom={true}
+              caption={supportConfig.supportQrLabel || t('support.scanForSupport')}
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -29,6 +29,7 @@ export function AdminPage() {
     can,
     systemStatus,
     navigate,
+    logout,
     paymentRequests,
     playbackErrors,
   } = useApp();
@@ -86,14 +87,31 @@ export function AdminPage() {
             ? t('admin.needsBootstrapDesc')
             : t('admin.viewerDeniedDesc')}
         </p>
-        <div className="flex justify-center gap-3">
-          {!currentUser && (
+        {currentUser && (
+          <p className="text-xs text-[#8E8EA6]">
+            Signed in as <strong className="text-white">{currentUser.email}</strong> (
+            {getRoleLabel(currentUser.role)})
+          </p>
+        )}
+        <div className="flex flex-wrap justify-center gap-3">
+          {!currentUser ? (
             <button
               type="button"
               onClick={() => navigate('login')}
               className="rounded-xl bg-[#E11D48] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#BE123C]"
             >
               {t('admin.signInOrSetup')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+                navigate('login');
+              }}
+              className="rounded-xl bg-[#E11D48] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#BE123C]"
+            >
+              Switch to Admin Account
             </button>
           )}
           <button

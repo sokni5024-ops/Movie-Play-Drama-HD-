@@ -11,23 +11,17 @@ import {
   Lock,
   CheckCircle2,
   UserPlus,
+  Copy,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { formatCurrencyCents } from '../utils/rbac';
 import { MoneyTopUpPackage } from '../types';
+import { QrCodeImage, imageFileToDataUrl } from '../components/QrCodeImage';
 
-function fileToDataUrl(file: File): Promise<string | null> {
-  return new Promise((resolve) => {
-    if (!file.type.startsWith('image/') || file.size > 1_200_000) {
-      resolve(null);
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
+async function fileToDataUrl(file: File): Promise<string | null> {
+  const { dataUrl } = await imageFileToDataUrl(file, 1200);
+  return dataUrl;
 }
 
 export function WalletPage() {
@@ -44,6 +38,7 @@ export function WalletPage() {
     convertMoneyToCoins,
     claimCoinReward,
     referralConfig,
+    playlists,
     navigate,
     showToast,
   } = useApp();
@@ -56,6 +51,13 @@ export function WalletPage() {
   const [receiptUrl, setReceiptUrl] = useState('');
   const [convertDollars, setConvertDollars] = useState('5');
   const [busy, setBusy] = useState(false);
+  const [claimingKey, setClaimingKey] = useState<string | null>(null);
+  const [claimFeedback, setClaimFeedback] = useState<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+    actionLabel?: string;
+    actionPage?: 'profile' | 'playlists' | 'login';
+  } | null>(null);
   const [error, setError] = useState('');
 
   if (!currentUser) {
@@ -139,13 +141,37 @@ export function WalletPage() {
     }
   };
 
-  const handleClaim = async (key: string) => {
-    setBusy(true);
+  const handleClaim = async (key: string, amount: number) => {
+    setClaimFeedback(null);
+    setClaimingKey(key);
     const res = await claimCoinReward(key);
-    setBusy(false);
+    setClaimingKey(null);
     if (!res.ok) {
-      showToast(res.error || 'Reward not eligible right now', 'warning');
+      const msg = res.error || 'Reward not eligible right now';
+      const actionPage =
+        key === 'profile_complete' && /bio/i.test(msg)
+          ? 'profile'
+          : key === 'first_playlist' && /playlist/i.test(msg)
+          ? 'playlists'
+          : /auth|sign in|session/i.test(msg)
+          ? 'login'
+          : undefined;
+      const actionLabel =
+        actionPage === 'profile'
+          ? 'Go to Profile'
+          : actionPage === 'playlists'
+          ? 'Go to Playlists'
+          : actionPage === 'login'
+          ? 'Sign In'
+          : undefined;
+      setClaimFeedback({ type: 'warning', message: msg, actionLabel, actionPage });
+      showToast(msg, 'warning');
+      return;
     }
+    setClaimFeedback({
+      type: 'success',
+      message: `+${amount} Gold Coins credited to your wallet!`,
+    });
   };
 
   return (
@@ -395,24 +421,63 @@ export function WalletPage() {
                 {t('wallet.earnCoinsHeading')}
               </h3>
             </div>
+            {claimFeedback && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  claimFeedback.type === 'success'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  {claimFeedback.type === 'success' ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                  )}
+                  <span>{claimFeedback.message}</span>
+                </span>
+                {claimFeedback.actionPage && claimFeedback.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(claimFeedback.actionPage!)}
+                    className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-[#0B0B0F] hover:bg-amber-400"
+                  >
+                    {claimFeedback.actionLabel}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="space-y-2.5">
               {coinEconomy.rewards
                 .filter((r) => r.active)
                 .map((rule) => {
-                  const lastClaim = coinRewardClaims[rule.key];
+                  const lastClaim = (coinRewardClaims || {})[rule.key];
                   let claimedRecently = false;
+                  let hoursRemaining = 0;
                   if (lastClaim) {
                     if (rule.cooldownHours === 0) claimedRecently = true;
-                    else if ((Date.now() - Date.parse(lastClaim)) / 3_600_000 < rule.cooldownHours) {
-                      claimedRecently = true;
+                    else {
+                      const elapsed = (Date.now() - Date.parse(lastClaim)) / 3_600_000;
+                      if (elapsed < rule.cooldownHours) {
+                        claimedRecently = true;
+                        hoursRemaining = Math.max(1, Math.ceil(rule.cooldownHours - elapsed));
+                      }
                     }
                   }
+                  const hasBio = (currentUser.bio || '').trim().length >= 5;
+                  const hasCustomPlaylist = playlists.some((p) => !p.isDefault);
+                  const needsBio = rule.key === 'profile_complete' && !hasBio && !claimedRecently;
+                  const needsPlaylist =
+                    rule.key === 'first_playlist' && !hasCustomPlaylist && !claimedRecently;
+                  const isClaimingThis = claimingKey === rule.key;
+
                   return (
                     <div
                       key={rule.key}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-[#252536] bg-[#171723] p-3.5 text-xs"
+                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-[#252536] bg-[#171723] p-3.5 text-xs"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <p className="font-semibold text-white">{rule.label}</p>
                         <p className="text-[11px] text-[#9E9EB3]">
                           +{rule.amount} {t('common.goldCoins')} ·{' '}
@@ -420,22 +485,59 @@ export function WalletPage() {
                             ? t('wallet.oneTimeReward')
                             : t('wallet.everyHours', { hours: rule.cooldownHours })}
                         </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy || claimedRecently}
-                        onClick={() => handleClaim(rule.key)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F59E0B] px-3.5 text-xs font-bold text-[#0B0B0F] hover:bg-amber-400 disabled:bg-[#252536] disabled:text-[#8E8EA6]"
-                      >
-                        {claimedRecently ? (
-                          <>
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>{t('wallet.claimed')}</span>
-                          </>
-                        ) : (
-                          <span>{t('wallet.claimCoins', { coins: rule.amount })}</span>
+                        {needsBio && (
+                          <p className="mt-1 text-[11px] text-amber-300/90">
+                            Requires a short bio (5+ chars) in your Profile first.
+                          </p>
                         )}
-                      </button>
+                        {needsPlaylist && (
+                          <p className="mt-1 text-[11px] text-amber-300/90">
+                            Create a custom playlist in Playlists first.
+                          </p>
+                        )}
+                        {claimedRecently && hoursRemaining > 0 && (
+                          <p className="mt-1 text-[11px] text-emerald-300/80">
+                            Next claim available in {hoursRemaining}h
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {needsBio && (
+                          <button
+                            type="button"
+                            onClick={() => navigate('profile')}
+                            className="inline-flex h-9 items-center rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            Add Bio
+                          </button>
+                        )}
+                        {needsPlaylist && (
+                          <button
+                            type="button"
+                            onClick={() => navigate('playlists')}
+                            className="inline-flex h-9 items-center rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            Create Playlist
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={Boolean(claimingKey) || claimedRecently}
+                          onClick={() => handleClaim(rule.key, rule.amount)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F59E0B] px-3.5 text-xs font-bold text-[#0B0B0F] hover:bg-amber-400 disabled:bg-[#252536] disabled:text-[#8E8EA6]"
+                        >
+                          {claimedRecently ? (
+                            <>
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                              <span>{t('wallet.claimed')}</span>
+                            </>
+                          ) : isClaimingThis ? (
+                            <span>Claiming...</span>
+                          ) : (
+                            <span>{t('wallet.claimCoins', { coins: rule.amount })}</span>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -533,34 +635,71 @@ export function WalletPage() {
             </div>
 
             <div className="rounded-xl border border-[#28283B] bg-[#0F0F17] p-4 flex flex-col sm:flex-row gap-4 items-center">
-              {walletQrConfig.qrImageUrl ? (
-                <div className="rounded-xl bg-white p-2 shrink-0">
-                  <img
-                    src={walletQrConfig.qrImageUrl}
-                    alt="Money Wallet QR"
-                    className="h-36 w-36 object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-36 w-36 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-emerald-500/40 bg-[#161622] p-3 text-center">
-                  <QrCode className="h-8 w-8 text-emerald-400" />
-                  <span className="mt-1.5 text-[11px] text-[#A6A6BA]">
-                    {t('wallet.adminUploadQr')}
-                  </span>
-                </div>
-              )}
+              <QrCodeImage
+                src={walletQrConfig.qrImageUrl}
+                alt="Money Wallet QR"
+                sizeClassName="h-44 w-44"
+                fallbackText={t('wallet.adminUploadQr')}
+                accent="emerald"
+                allowZoom={true}
+                caption={`${walletQrConfig.label} — ${selectedPkg.name} (${formatCurrencyCents(selectedPkg.priceCents)})`}
+              />
 
-              <div className="text-xs space-y-1.5 text-[#D6D6E3]">
-                <p>
-                  <strong className="text-white">{t('vip.provider')}</strong> {walletQrConfig.providerName}
-                </p>
-                <p>
-                  <strong className="text-white">{t('vip.account')}</strong> {walletQrConfig.accountName}
-                </p>
-                <p className="font-mono">
-                  <strong className="font-sans text-white">{t('vip.numberId')}</strong>{' '}
-                  {walletQrConfig.accountNumber}
-                </p>
+              <div className="w-full flex-1 text-xs space-y-2 text-[#D6D6E3]">
+                <div className="rounded-lg border border-[#26263A] bg-[#151521] p-2.5 space-y-2">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
+                      {t('vip.provider')}
+                    </p>
+                    <p className="font-semibold text-white">{walletQrConfig.providerName || '—'}</p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-[#222234] pt-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
+                        {t('vip.account')}
+                      </p>
+                      <p className="font-semibold text-white break-words">
+                        {walletQrConfig.accountName || '—'}
+                      </p>
+                    </div>
+                    {walletQrConfig.accountName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(walletQrConfig.accountName);
+                          showToast('Account name copied');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[#2E2E44] bg-[#1C1C2B] px-2 py-1 text-[11px] font-medium text-[#D6D6E3] hover:text-white"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>Copy</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-[#222234] pt-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
+                        {t('vip.numberId')}
+                      </p>
+                      <p className="font-mono text-sm font-bold text-emerald-300 break-all">
+                        {walletQrConfig.accountNumber || '—'}
+                      </p>
+                    </div>
+                    {walletQrConfig.accountNumber && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(walletQrConfig.accountNumber);
+                          showToast('Account number copied');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>Copy</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <p className="text-[11px] text-[#9E9EB3] leading-relaxed">
                   {walletQrConfig.instructions}
                 </p>

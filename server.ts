@@ -1657,18 +1657,21 @@ app.post('/api/coins/claim-reward', paymentLimiter, attachUser, requireAuth, (re
   }
 
   // Server-enforced eligibility checks
-  if (rule.key === 'profile_complete' && user.bio.trim().length < 5) {
-    res.status(400).json({ error: 'Add a short profile bio first before claiming this reward.' });
+  if (rule.key === 'profile_complete' && (user.bio || '').trim().length < 5) {
+    res.status(400).json({ error: 'Add a short profile bio (at least 5 characters) in Profile first before claiming this reward.' });
     return;
   }
   if (
     rule.key === 'first_playlist' &&
     !store.playlists.some((p) => p.userId === user.id && !p.isDefault)
   ) {
-    res.status(400).json({ error: 'Create a custom playlist first before claiming this reward.' });
+    res.status(400).json({ error: 'Create a custom playlist in Playlists first before claiming this reward.' });
     return;
   }
 
+  if (!store.coinRewardClaims || typeof store.coinRewardClaims !== 'object') {
+    store.coinRewardClaims = {};
+  }
   const userClaims = store.coinRewardClaims[user.id] || {};
   const lastClaimIso = userClaims[rewardKey];
   if (lastClaimIso) {
@@ -1686,7 +1689,7 @@ app.post('/api/coins/claim-reward', paymentLimiter, attachUser, requireAuth, (re
 
   const nowIso = new Date().toISOString();
   store.coinRewardClaims[user.id] = { ...userClaims, [rewardKey]: nowIso };
-  user.coinBalance += rule.amount;
+  user.coinBalance = (Number(user.coinBalance) || 0) + rule.amount;
 
   store.coinTransactions.unshift({
     id: `ctx-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,

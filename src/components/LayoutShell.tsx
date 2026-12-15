@@ -265,6 +265,25 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
               <span>{currentUser?.isVip ? t('nav.vipActive') : t('nav.goVip')}</span>
             </button>
 
+            {/* Admin Studio Quick Action (for authorized admins or first-run setup) */}
+            {showAdminEntry && (
+              <button
+                type="button"
+                onClick={() => navAndClose(isAnyAdmin ? 'admin' : 'login')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  isActive('admin')
+                    ? 'bg-[#E11D48] text-white'
+                    : 'border border-[#E11D48]/45 bg-[#E11D48]/15 text-rose-200 hover:bg-[#E11D48]/25'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">
+                  {isAnyAdmin ? t('nav.adminStudio') : t('nav.adminSetup')}
+                </span>
+                <span className="md:hidden">Admin</span>
+              </button>
+            )}
+
             {/* Notifications */}
             <button
               type="button"
@@ -536,6 +555,20 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
             />
           </nav>
 
+          {/* RBAC-Gated Admin Studio Entry (kept above categories for immediate visibility) */}
+          {showAdminEntry && (
+            <div className="mt-3">
+              <div className="mb-2 border-t border-[#1F1F2D]" />
+              <SidebarItem
+                icon={ShieldCheck}
+                label={isAnyAdmin ? t('nav.adminStudio') : t('nav.adminSetup')}
+                active={isActive('admin')}
+                collapsed={sidebarCollapsed}
+                onClick={() => navAndClose(isAnyAdmin ? 'admin' : 'login')}
+              />
+            </div>
+          )}
+
           {/* Browse Categories Quick Links (Synced with canonical categories) */}
           {!sidebarCollapsed && (
             <>
@@ -564,20 +597,6 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
                 })}
               </div>
             </>
-          )}
-
-          {/* RBAC-Gated Admin Studio Entry */}
-          {showAdminEntry && (
-            <div className="mt-auto pt-4">
-              <div className="mb-3 border-t border-[#1F1F2D]" />
-              <SidebarItem
-                icon={ShieldCheck}
-                label={isAnyAdmin ? t('nav.adminStudio') : t('nav.adminSetup')}
-                active={isActive('admin')}
-                collapsed={sidebarCollapsed}
-                onClick={() => navAndClose(isAnyAdmin ? 'admin' : 'login')}
-              />
-            </div>
           )}
         </aside>
 
