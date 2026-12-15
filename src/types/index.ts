@@ -417,6 +417,11 @@ export interface ServerSystemStatus {
   mode: 'supabase' | 'local_server';
   supabaseConfigured: boolean;
   supabaseServerKeyConfigured: boolean;
+  cloudDbStatus?: 'connected' | 'table_missing' | 'error' | 'not_configured';
+  cloudDbLastSyncAt?: string;
+  cloudDbError?: string;
+  sessionSecretPersistent?: boolean;
+  isEphemeralHost?: boolean;
   publicSupabaseUrl?: string;
   publicSupabaseAnonKey?: string;
   serverTimeUtc: string;

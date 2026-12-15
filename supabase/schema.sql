@@ -584,3 +584,17 @@ CREATE POLICY referral_records_read ON public.referral_records FOR SELECT
     OR public.has_admin_permission('view_analytics')
   );
 
+-- =============================================================================
+-- Server-Only Persistent State Store (Render / Vercel Durable Cloud Persistence)
+-- RLS is enabled with ZERO client policies so anon/authenticated browser keys
+-- cannot read or write this table; ONLY server-side SUPABASE_SERVICE_ROLE_KEY can.
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS public.app_state_store (
+  key TEXT PRIMARY KEY,
+  payload JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.app_state_store ENABLE ROW LEVEL SECURITY;
+
+

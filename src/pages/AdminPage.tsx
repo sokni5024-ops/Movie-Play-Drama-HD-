@@ -10,6 +10,7 @@ import {
   Lock,
   Database,
   Server,
+  AlertTriangle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -70,6 +71,7 @@ export function AdminPage() {
   }, [can, paymentRequests, playbackErrors.length, t]);
 
   const [activeTab, setActiveTab] = useState<AdminMainTab>(() => tabs[0]?.id || 'catalog');
+  const [openBackupNoticeSignal, setOpenBackupNoticeSignal] = useState(0);
   const effectiveTab = tabs.some((t) => t.id === activeTab) ? activeTab : tabs[0]?.id;
 
   // Strict RBAC guard: unauthenticated or non-admin users cannot access Admin Studio
@@ -147,18 +149,30 @@ export function AdminPage() {
           </p>
         </div>
 
-        {/* Honest Backend Mode Indicator */}
-        <div
-          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs ${
-            systemStatus.supabaseConfigured
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+        {/* Honest Backend & Persistence Mode Indicator */}
+        <button
+          type="button"
+          onClick={() => {
+            if (currentUser.role === 'super_admin') {
+              setActiveTab('governance');
+              setOpenBackupNoticeSignal((n) => n + 1);
+            }
+          }}
+          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs transition-colors ${
+            systemStatus.cloudDbStatus === 'connected'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
+              : 'border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
           }`}
         >
-          {systemStatus.supabaseConfigured ? (
+          {systemStatus.cloudDbStatus === 'connected' ? (
             <>
               <Database className="h-4 w-4 text-emerald-400" />
-              <span>{t('admin.supabaseConnected')}</span>
+              <span>Supabase Cloud DB Synced</span>
+            </>
+          ) : systemStatus.cloudDbStatus === 'table_missing' ? (
+            <>
+              <AlertTriangle className="h-4 w-4 text-amber-400" />
+              <span>Supabase Table Needed</span>
             </>
           ) : (
             <>
@@ -166,8 +180,39 @@ export function AdminPage() {
               <span>{t('admin.localServerMode')}</span>
             </>
           )}
-        </div>
+        </button>
       </div>
+
+      {/* Super Admin Persistence Warning when Cloud DB is not yet active */}
+      {currentUser.role === 'super_admin' && systemStatus.cloudDbStatus !== 'connected' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+          <div className="flex items-start gap-2.5 max-w-3xl">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-amber-200">
+                {systemStatus.cloudDbStatus === 'table_missing'
+                  ? 'Supabase connected, but table public.app_state_store is missing — data is still saving locally.'
+                  : 'Local Server Mode: Render / Vercel restarts will wipe local files & log users out until Supabase Cloud DB is connected.'}
+              </p>
+              <p className="text-[11px] text-amber-200/80">
+                {systemStatus.cloudDbStatus === 'table_missing'
+                  ? 'សូមដំណើរការកូដ SQL 6 បន្ទាត់នៅក្នុង Supabase SQL Editor ដើម្បីរក្សាទុកទិន្នន័យ និង Session ជាអចិន្ត្រៃយ៍។'
+                  : 'ដើម្បីកុំឱ្យបាត់វីដេអូ/QR/គណនី និងកុំឱ្យ Logout ពេល Render ឬ Vercel Restart សូមភ្ជាប់ SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SESSION_SECRET ឬទាញយក Backup (.json)។'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('governance');
+              setOpenBackupNoticeSignal((n) => n + 1);
+            }}
+            className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-black hover:bg-amber-300 shrink-0"
+          >
+            Cloud DB & Backup Setup
+          </button>
+        </div>
+      )}
 
       {/* Primary Role-Filtered Tabs */}
       <div className="flex flex-wrap gap-2">
@@ -203,7 +248,9 @@ export function AdminPage() {
         {effectiveTab === 'storage' && <AdminStoragePanel />}
         {effectiveTab === 'monetization' && <AdminMonetizationPanel />}
         {effectiveTab === 'growth' && <AdminGrowthPanel />}
-        {effectiveTab === 'governance' && <AdminGovernancePanel />}
+        {effectiveTab === 'governance' && (
+          <AdminGovernancePanel openBackupSignal={openBackupNoticeSignal} />
+        )}
         {effectiveTab === 'analytics' && <AdminAnalyticsPanel />}
       </div>
     </div>

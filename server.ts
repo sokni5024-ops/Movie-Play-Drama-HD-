@@ -62,7 +62,22 @@ import {
 const PORT = Number(process.env.PORT || 3000);
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const IS_PROD = process.env.NODE_ENV === 'production' || IS_VERCEL;
-const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return trimmed;
+    if (/\/(rest|auth|storage|realtime|functions)\/v\d+/i.test(parsed.pathname)) {
+      return parsed.origin;
+    }
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '');
 const SUPABASE_ANON_KEY = (
   process.env.VITE_SUPABASE_ANON_KEY ||
   process.env.SUPABASE_ANON_KEY ||
@@ -71,32 +86,37 @@ const SUPABASE_ANON_KEY = (
 const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const ENV_ADMIN_EMAIL = (process.env.ADMIN_BOOTSTRAP_EMAIL || '').trim().toLowerCase();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_BOOTSTRAP_PASSWORD || '').trim();
+const IS_RENDER = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+const IS_EPHEMERAL_HOST = IS_VERCEL || IS_RENDER;
 // Path-confined local store directory (/tmp on Vercel serverless read-only FS)
 const DATA_DIR = IS_VERCEL
   ? path.resolve('/tmp', '.movieplay_data')
   : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.resolve(DATA_DIR, 'movieplay_store.json');
-const SESSION_SECRET_FILE = path.resolve(DATA_DIR, 'session_secret.key');
 
-function loadOrCreateSessionSecret(): string {
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 24) {
-    return process.env.SESSION_SECRET;
+const SESSION_SECRET_PERSISTENT = Boolean(
+  (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 24) ||
+    (SUPABASE_SERVICE_ROLE_KEY && SUPABASE_SERVICE_ROLE_KEY.length >= 24)
+);
+
+function resolveSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 24) {
+    return process.env.SESSION_SECRET.trim();
   }
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (fs.existsSync(SESSION_SECRET_FILE)) {
-      const existing = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
-      if (existing.length >= 32) return existing;
-    }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
-    return generated;
-  } catch {
-    return crypto.randomBytes(32).toString('hex');
+  // Derive a deterministic, high-entropy signing key in memory from SUPABASE_SERVICE_ROLE_KEY
+  // so sessions remain valid across Render restarts and Vercel serverless instances without
+  // writing secret files to disk.
+  if (SUPABASE_SERVICE_ROLE_KEY && SUPABASE_SERVICE_ROLE_KEY.length >= 24) {
+    return crypto
+      .createHmac('sha256', SUPABASE_SERVICE_ROLE_KEY)
+      .update('movieplay-drama-hd-session-key-v1')
+      .digest('hex');
   }
+  // In-memory random fallback for local preview (never written to disk)
+  return crypto.randomBytes(32).toString('hex');
 }
 
-const SESSION_SECRET = loadOrCreateSessionSecret();
+const SESSION_SECRET = resolveSessionSecret();
 
 const supabaseServer =
   SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -186,9 +206,11 @@ function verifyPassword(password: string, salt: string, storedHash: string): boo
   return crypto.timingSafeEqual(computed, expected);
 }
 
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
 function signSessionToken(userId: string): string {
   const payload = Buffer.from(
-    JSON.stringify({ sub: userId, iat: Date.now(), exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })
+    JSON.stringify({ sub: userId, iat: Date.now(), exp: Date.now() + SESSION_TTL_SECONDS * 1000 })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
@@ -333,50 +355,57 @@ function createInitialStore(): StoreData {
 
 let store: StoreData = createInitialStore();
 
-function loadStore(): void {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (fs.existsSync(STORE_FILE)) {
-      const raw = fs.readFileSync(STORE_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<StoreData>;
-      store = {
-        ...createInitialStore(),
-        ...parsed,
-      };
-      // Ensure every existing user has a guaranteed-unique referral code
-      let changed = false;
-      for (const u of store.users) {
-        if (!u.referralCode || typeof u.referralCode !== 'string') {
-          u.referralCode = generateUniqueReferralCode(store.users);
-          changed = true;
-        }
-        if (ENV_ADMIN_EMAIL && u.email.toLowerCase() === ENV_ADMIN_EMAIL && u.role !== 'super_admin') {
-          u.role = 'super_admin';
-          u.permissions = resolveEffectivePermissions('super_admin');
-          changed = true;
-        }
-      }
-      if (!store.referralConfig) {
-        store.referralConfig = structuredClone(DEFAULT_REFERRAL_CONFIG);
-        changed = true;
-      }
-      if (!Array.isArray(store.referralRecords)) {
-        store.referralRecords = [];
-        changed = true;
-      }
-      if (changed) saveStore();
-    } else {
-      saveStore();
-    }
-  } catch (err) {
-    console.error('[Store] Failed to load local store, initializing clean store:', err);
-    store = createInitialStore();
+const CLOUD_STATE_TABLE = 'app_state_store';
+const CLOUD_STATE_KEY = 'primary_store_v1';
+let cloudDbStatus: 'connected' | 'table_missing' | 'error' | 'not_configured' = supabaseServer
+  ? 'error'
+  : 'not_configured';
+let cloudDbLastSyncAt: string | undefined;
+let cloudDbError: string | undefined;
+let lastCloudHydratedMs = 0;
+let lastCloudUpdatedAt: string | null = null;
+let hasHydratedFromCloud = false;
+let cloudWriteDirty = false;
+let activeHydrationPromise: Promise<void> | null = null;
+let cloudWriteChain: Promise<void> = Promise.resolve();
+
+function normalizeLoadedStore(parsed: Partial<StoreData>): boolean {
+  store = {
+    ...createInitialStore(),
+    ...parsed,
+  };
+  let changed = false;
+  if (!Array.isArray(store.users)) {
+    store.users = [];
+    changed = true;
   }
+  for (const u of store.users) {
+    if (!u.referralCode || typeof u.referralCode !== 'string') {
+      u.referralCode = generateUniqueReferralCode(store.users);
+      changed = true;
+    }
+    if (ENV_ADMIN_EMAIL && u.email.toLowerCase() === ENV_ADMIN_EMAIL && u.role !== 'super_admin') {
+      u.role = 'super_admin';
+      u.permissions = resolveEffectivePermissions('super_admin');
+      changed = true;
+    }
+  }
+  if (!store.referralConfig) {
+    store.referralConfig = structuredClone(DEFAULT_REFERRAL_CONFIG);
+    changed = true;
+  }
+  if (!Array.isArray(store.referralRecords)) {
+    store.referralRecords = [];
+    changed = true;
+  }
+  if (!store.coinRewardClaims || typeof store.coinRewardClaims !== 'object') {
+    store.coinRewardClaims = {};
+    changed = true;
+  }
+  return changed;
 }
 
-function saveStore(): void {
+function writeLocalStoreCache(): void {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -385,7 +414,177 @@ function saveStore(): void {
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
     fs.renameSync(tmp, STORE_FILE);
   } catch (err) {
-    console.error('[Store] Failed to persist store:', err);
+    console.error('[Store] Failed to persist local store cache:', err);
+  }
+}
+
+function loadStore(): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(STORE_FILE)) {
+      const raw = fs.readFileSync(STORE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<StoreData>;
+      const changed = normalizeLoadedStore(parsed);
+      if (changed) writeLocalStoreCache();
+    } else {
+      writeLocalStoreCache();
+    }
+  } catch (err) {
+    console.error('[Store] Failed to load local store, initializing clean store:', err);
+    store = createInitialStore();
+  }
+}
+
+function isMissingTableError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '');
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('Could not find the table')
+  );
+}
+
+async function persistStoreToCloudNow(): Promise<void> {
+  if (!supabaseServer) {
+    cloudWriteDirty = false;
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const { error } = await supabaseServer
+    .from(CLOUD_STATE_TABLE)
+    .upsert(
+      {
+        key: CLOUD_STATE_KEY,
+        payload: store,
+        updated_at: nowIso,
+      },
+      { onConflict: 'key' }
+    );
+  if (error) {
+    if (isMissingTableError(error)) {
+      cloudDbStatus = 'table_missing';
+      cloudDbError =
+        'Table public.app_state_store has not been created yet in Supabase SQL Editor.';
+    } else {
+      cloudDbStatus = 'error';
+      cloudDbError = error.message || 'Failed to sync state to Supabase.';
+    }
+    console.error('[CloudStore] Persist error:', cloudDbError);
+    return;
+  }
+  cloudWriteDirty = false;
+  cloudDbStatus = 'connected';
+  cloudDbError = undefined;
+  cloudDbLastSyncAt = nowIso;
+  lastCloudUpdatedAt = nowIso;
+  lastCloudHydratedMs = Date.now();
+  hasHydratedFromCloud = true;
+}
+
+function flushPendingCloudSave(): Promise<void> {
+  if (!supabaseServer || !cloudWriteDirty) return cloudWriteChain;
+  cloudWriteChain = cloudWriteChain
+    .catch(() => {})
+    .then(() => {
+      if (!cloudWriteDirty) return;
+      return persistStoreToCloudNow();
+    });
+  return cloudWriteChain;
+}
+
+async function ensureStoreHydrated(forceRefresh = false): Promise<void> {
+  if (!supabaseServer) {
+    cloudDbStatus = 'not_configured';
+    return;
+  }
+  const now = Date.now();
+  const ttlMs = IS_VERCEL ? 1200 : 5000;
+  if (
+    hasHydratedFromCloud &&
+    !forceRefresh &&
+    now - lastCloudHydratedMs < ttlMs &&
+    cloudDbStatus === 'connected'
+  ) {
+    return;
+  }
+  if (cloudDbStatus === 'table_missing' && !forceRefresh && now - lastCloudHydratedMs < 15_000) {
+    return;
+  }
+  if (activeHydrationPromise) {
+    return activeHydrationPromise;
+  }
+
+  activeHydrationPromise = (async () => {
+    try {
+      // Wait for any in-flight cloud write before pulling
+      if (cloudWriteDirty) {
+        await flushPendingCloudSave();
+      }
+      const { data, error } = await supabaseServer
+        .from(CLOUD_STATE_TABLE)
+        .select('payload, updated_at')
+        .eq('key', CLOUD_STATE_KEY)
+        .maybeSingle();
+
+      lastCloudHydratedMs = Date.now();
+
+      if (error) {
+        if (isMissingTableError(error)) {
+          cloudDbStatus = 'table_missing';
+          cloudDbError =
+            'Table public.app_state_store has not been created yet in Supabase SQL Editor.';
+        } else {
+          cloudDbStatus = 'error';
+          cloudDbError = error.message || 'Unable to connect to Supabase cloud store.';
+        }
+        return;
+      }
+
+      cloudDbStatus = 'connected';
+      cloudDbError = undefined;
+
+      if (data && data.payload && typeof data.payload === 'object') {
+        const remoteUpdatedAt = typeof data.updated_at === 'string' ? data.updated_at : null;
+        if (!hasHydratedFromCloud || remoteUpdatedAt !== lastCloudUpdatedAt) {
+          const normalizedChanged = normalizeLoadedStore(data.payload as Partial<StoreData>);
+          lastCloudUpdatedAt = remoteUpdatedAt;
+          cloudDbLastSyncAt = remoteUpdatedAt || new Date().toISOString();
+          hasHydratedFromCloud = true;
+          writeLocalStoreCache();
+          if (normalizedChanged) {
+            cloudWriteDirty = true;
+            await flushPendingCloudSave();
+          }
+        }
+      } else {
+        // First time syncing to an empty cloud table: seed it from current store
+        hasHydratedFromCloud = true;
+        cloudWriteDirty = true;
+        await flushPendingCloudSave();
+      }
+    } catch (err) {
+      cloudDbStatus = 'error';
+      cloudDbError = err instanceof Error ? err.message : 'Cloud store hydration failed.';
+      console.error('[CloudStore] Hydration error:', cloudDbError);
+    } finally {
+      activeHydrationPromise = null;
+    }
+  })();
+
+  return activeHydrationPromise;
+}
+
+function saveStore(): void {
+  writeLocalStoreCache();
+  if (supabaseServer) {
+    cloudWriteDirty = true;
+    // Kick off background sync immediately; mutation middleware also awaits flushPendingCloudSave()
+    void flushPendingCloudSave();
   }
 }
 
@@ -501,7 +700,7 @@ if (!IS_VERCEL) {
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -514,7 +713,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, Idempotency-Key, X-Visitor-Id'
+      'Content-Type, Authorization, Idempotency-Key, X-Visitor-Id, X-Requested-With'
     );
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -554,9 +753,9 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    `Max-Age=${7 * 24 * 60 * 60}`,
+    `Max-Age=${SESSION_TTL_SECONDS}`,
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'Partitioned'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -569,7 +768,7 @@ function clearSessionCookie(req: Request, res: Response): void {
     'HttpOnly',
     'Max-Age=0',
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'Partitioned'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -595,6 +794,61 @@ const paymentLimiter = createRateLimiter(60_000, 20);
 const apiLimiter = createRateLimiter(60_000, 240);
 
 app.use('/api', apiLimiter);
+
+// CSRF guard for cookie-authenticated state-changing requests
+app.use('/api', (req, res, next) => {
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+  if (!isMutation) {
+    next();
+    return;
+  }
+  const hasBearer = Boolean(req.headers.authorization && req.headers.authorization.startsWith('Bearer '));
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const hasCookieSession = Boolean(cookies[SESSION_COOKIE_NAME]);
+  if (!hasBearer && hasCookieSession) {
+    const hasCustomHeader = String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest';
+    const originHeader = String(req.headers.origin || '').trim();
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    let originMatchesHost = false;
+    if (originHeader && hostHeader) {
+      try {
+        originMatchesHost = new URL(originHeader).host === hostHeader;
+      } catch {
+        originMatchesHost = false;
+      }
+    }
+    if (!hasCustomHeader && !originMatchesHost) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
+    }
+  }
+  next();
+});
+
+// Durable Supabase Cloud Store hydration (before routes) + flush (before mutation responses)
+app.use('/api', async (req, res, next) => {
+  try {
+    const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+    await ensureStoreHydrated(isMutation);
+    if (isMutation && supabaseServer) {
+      const origJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        if (cloudWriteDirty) {
+          flushPendingCloudSave()
+            .catch((err) => console.error('[CloudStore] Flush error:', err))
+            .finally(() => {
+              origJson(body);
+            });
+          return res;
+        }
+        return origJson(body);
+      }) as typeof res.json;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // -----------------------------------------------------------------------------
 // Auth Middleware (Bearer Local HMAC or Supabase JWT Verification)
@@ -766,9 +1020,14 @@ function getSystemStatus() {
       !SUPABASE_URL.includes('YOUR-PROJECT-REF')
   );
   return {
-    mode: hasPublicSupabase ? ('supabase' as const) : ('local_server' as const),
+    mode: hasPublicSupabase || cloudDbStatus === 'connected' ? ('supabase' as const) : ('local_server' as const),
     supabaseConfigured: hasPublicSupabase,
     supabaseServerKeyConfigured: Boolean(supabaseServer),
+    cloudDbStatus,
+    cloudDbLastSyncAt,
+    cloudDbError,
+    sessionSecretPersistent: SESSION_SECRET_PERSISTENT,
+    isEphemeralHost: IS_EPHEMERAL_HOST,
     publicSupabaseUrl: hasPublicSupabase ? SUPABASE_URL : undefined,
     publicSupabaseAnonKey: hasPublicSupabase ? SUPABASE_ANON_KEY : undefined,
     serverTimeUtc: new Date().toISOString(),
@@ -861,6 +1120,10 @@ app.get('/api/system/status', (_req, res) => {
 });
 
 app.get('/api/bootstrap', attachUser, (req: AuthedRequest, res) => {
+  // Sliding 30-day HttpOnly session cookie renewal so active users never get randomly signed out
+  if (req.user) {
+    setSessionCookie(req, res, signSessionToken(req.user.id));
+  }
   const visitorId = sanitizeText(req.headers['x-visitor-id'], 80);
   if (visitorId) {
     const today = new Date().toISOString().slice(0, 10);
@@ -2661,6 +2924,102 @@ app.post('/api/admin/roles/assign', attachUser, requirePermission('manage_roles'
   );
   saveStore();
   res.json({ user: stripUserSecrets(target), bootstrap: buildBootstrapPayload(actor) });
+});
+
+// -----------------------------------------------------------------------------
+// Super Admin: Full Platform Backup Export, Restore & Cloud Sync Retry
+// -----------------------------------------------------------------------------
+app.post('/api/admin/cloud/sync', attachUser, requireAuth, async (req: AuthedRequest, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'super_admin') {
+    res.status(403).json({ error: 'Only Super Admin can trigger cloud database sync.' });
+    return;
+  }
+  await ensureStoreHydrated(true);
+  if (supabaseServer && cloudDbStatus === 'connected') {
+    cloudWriteDirty = true;
+    await flushPendingCloudSave();
+  }
+  res.json({
+    ok: cloudDbStatus === 'connected',
+    systemStatus: getSystemStatus(),
+    bootstrap: buildBootstrapPayload(actor),
+  });
+});
+
+app.get('/api/admin/backup/export', attachUser, requireAuth, (req: AuthedRequest, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'super_admin') {
+    res.status(403).json({ error: 'Only Super Admin can export full platform backups.' });
+    return;
+  }
+  logActivity(actor, 'export_backup', 'system', 'Exported full platform JSON backup');
+  saveStore();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="movieplay-backup-${new Date().toISOString().slice(0, 10)}.json"`
+  );
+  res.json({
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    data: store,
+  });
+});
+
+app.post('/api/admin/backup/restore', attachUser, requireAuth, (req: AuthedRequest, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'super_admin') {
+    res.status(403).json({ error: 'Only Super Admin can restore full platform backups.' });
+    return;
+  }
+  const incoming =
+    req.body && typeof req.body === 'object' && 'data' in req.body
+      ? (req.body.data as Partial<StoreData>)
+      : (req.body as Partial<StoreData>);
+
+  if (
+    !incoming ||
+    typeof incoming !== 'object' ||
+    !Array.isArray(incoming.videos) ||
+    !Array.isArray(incoming.categories) ||
+    !Array.isArray(incoming.users)
+  ) {
+    res.status(400).json({
+      error: 'Invalid backup file. Expected a Movie Play Drama HD JSON backup containing videos, categories, and users.',
+    });
+    return;
+  }
+
+  // Keep current Super Admin account so restore can never lock out the active admin
+  const activeAdminSnapshot = structuredClone(actor);
+  normalizeLoadedStore(incoming);
+  if (!store.users.some((u) => u.id === activeAdminSnapshot.id || u.email === activeAdminSnapshot.email)) {
+    store.users.push(activeAdminSnapshot);
+  }
+  const refreshedActor =
+    store.users.find((u) => u.id === activeAdminSnapshot.id || u.email === activeAdminSnapshot.email) ||
+    activeAdminSnapshot;
+  refreshedActor.role = 'super_admin';
+  refreshedActor.permissions = resolveEffectivePermissions('super_admin');
+
+  logActivity(
+    refreshedActor,
+    'restore_backup',
+    'system',
+    `Restored platform backup (${store.videos.length} videos, ${store.users.length} users)`
+  );
+  saveStore();
+
+  const token = signSessionToken(refreshedActor.id);
+  setSessionCookie(req, res, token);
+  res.json({
+    ok: true,
+    token,
+    videosCount: store.videos.length,
+    usersCount: store.users.length,
+    bootstrap: buildBootstrapPayload(refreshedActor),
+  });
 });
 
 // -----------------------------------------------------------------------------

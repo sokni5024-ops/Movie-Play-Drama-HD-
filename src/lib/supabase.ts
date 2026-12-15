@@ -1,6 +1,21 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-const buildSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+function normalizeSupabaseUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return trimmed;
+    if (/\/(rest|auth|storage|realtime|functions)\/v\d+/i.test(parsed.pathname)) {
+      return parsed.origin;
+    }
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
+}
+
+const buildSupabaseUrl = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL as string | undefined);
 const buildSupabaseAnonKey =
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
@@ -40,7 +55,7 @@ export function isSupabaseReady(): boolean {
 }
 
 export function initRuntimeSupabase(url?: string, anonKey?: string): SupabaseClient | null {
-  const cleanUrl = (url || '').trim();
+  const cleanUrl = normalizeSupabaseUrl(url);
   const cleanKey = (anonKey || '').trim();
   if (!isValidSupabaseConfig(cleanUrl, cleanKey)) return client;
   if (client && activeUrl === cleanUrl && activeAnonKey === cleanKey) {

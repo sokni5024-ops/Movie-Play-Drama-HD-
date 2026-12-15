@@ -1,6 +1,22 @@
-import React, { useState } from 'react';
-import { Shield, Headphones, BellRing, MessageSquareOff, Trash2, Check, Upload, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Shield,
+  Headphones,
+  BellRing,
+  MessageSquareOff,
+  Trash2,
+  Check,
+  Upload,
+  X,
+  Database,
+  Download,
+  RefreshCw,
+  Copy,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiRequest, downloadAuthenticatedCsv, setAuthToken } from '../../lib/api';
 import type { AdminPermission, UserRole } from '../../types';
 import {
   ADMIN_ROLES,
@@ -10,11 +26,20 @@ import {
 } from '../../utils/rbac';
 import { QrCodeImage, imageFileToDataUrl } from '../QrCodeImage';
 
-type GovSubTab = 'roles' | 'support' | 'broadcast' | 'moderation';
+type GovSubTab = 'roles' | 'support' | 'broadcast' | 'moderation' | 'backup';
 
-export function AdminGovernancePanel() {
+const APP_STATE_SQL = `CREATE TABLE IF NOT EXISTS public.app_state_store (
+  key TEXT PRIMARY KEY,
+  payload JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.app_state_store ENABLE ROW LEVEL SECURITY;`;
+
+export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSignal?: number }) {
   const {
     can,
+    currentUser,
+    systemStatus,
     users,
     comments,
     videos,
@@ -23,14 +48,32 @@ export function AdminGovernancePanel() {
     updateSupportConfig,
     broadcastNotification,
     deleteComment,
+    refreshState,
+    showToast,
   } = useApp();
 
+  const isSuperAdmin = currentUser?.role === 'super_admin';
   const initialTab: GovSubTab = can('manage_roles')
     ? 'roles'
     : can('manage_support')
     ? 'support'
     : 'moderation';
   const [subTab, setSubTab] = useState<GovSubTab>(initialTab);
+
+  useEffect(() => {
+    if (openBackupSignal > 0 && isSuperAdmin) {
+      setSubTab('backup');
+    }
+  }, [openBackupSignal, isSuperAdmin]);
+
+  // Cloud DB & Backup State
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Role Assignment State
   const [identifier, setIdentifier] = useState('');
@@ -115,6 +158,20 @@ export function AdminGovernancePanel() {
           >
             <MessageSquareOff className="h-3.5 w-3.5" />
             Comment Moderation ({comments.length})
+          </button>
+        )}
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => setSubTab('backup')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
+              subTab === 'backup'
+                ? 'bg-[#E11D48] text-white'
+                : 'border border-[#262638] bg-[#14141D] text-[#B5B5C7] hover:text-white'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5" />
+            Cloud DB & Backup
           </button>
         )}
       </div>
@@ -496,6 +553,279 @@ export function AdminGovernancePanel() {
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* CLOUD DATABASE PERSISTENCE & FULL JSON BACKUP (SUPER ADMIN ONLY) */}
+      {subTab === 'backup' && isSuperAdmin && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-[#222232] bg-[#12121A] p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                  <Database className="h-4 w-4 text-emerald-400" />
+                  Cloud Database & Session Stability
+                </h3>
+                <p className="mt-1 text-xs text-[#8E8EA6]">
+                  Prevents automatic logouts and data resets when Render or Vercel restarts containers.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={syncingCloud}
+                onClick={async () => {
+                  setSyncingCloud(true);
+                  setBackupFeedback(null);
+                  const res = await apiRequest<{ ok: boolean }>('/api/admin/cloud/sync', {
+                    method: 'POST',
+                  });
+                  await refreshState();
+                  setSyncingCloud(false);
+                  if (res.ok && res.data?.ok) {
+                    setBackupFeedback({
+                      type: 'success',
+                      message: 'Synced all videos, QR settings, and users to Supabase Cloud DB.',
+                    });
+                    showToast('Cloud DB synced');
+                  } else {
+                    setBackupFeedback({
+                      type: 'error',
+                      message:
+                        res.error ||
+                        'Cloud DB is not active yet. Set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY and run the SQL below.',
+                    });
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C2C40] bg-[#181824] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#222234] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
+                Sync Now
+              </button>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2 text-xs">
+              <div
+                className={`rounded-lg border p-3 ${
+                  systemStatus.cloudDbStatus === 'connected'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <p className="font-semibold flex items-center gap-1.5">
+                  {systemStatus.cloudDbStatus === 'connected' ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                  )}
+                  Database Mode
+                </p>
+                <p className="mt-1 text-[11px] opacity-90">
+                  {systemStatus.cloudDbStatus === 'connected'
+                    ? `Supabase Cloud DB Connected${
+                        systemStatus.cloudDbLastSyncAt
+                          ? ` (Synced ${new Date(systemStatus.cloudDbLastSyncAt).toLocaleTimeString()})`
+                          : ''
+                      }`
+                    : systemStatus.cloudDbStatus === 'table_missing'
+                    ? 'Supabase keys found, but table public.app_state_store is missing.'
+                    : 'Local Disk Only — Render/Vercel restarts wipe local files.'}
+                </p>
+              </div>
+
+              <div
+                className={`rounded-lg border p-3 ${
+                  systemStatus.sessionSecretPersistent
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <p className="font-semibold flex items-center gap-1.5">
+                  {systemStatus.sessionSecretPersistent ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                  )}
+                  Login Session Key
+                </p>
+                <p className="mt-1 text-[11px] opacity-90">
+                  {systemStatus.sessionSecretPersistent
+                    ? 'Persistent across server restarts (30-day HttpOnly cookie).'
+                    : 'Temporary in-memory key — set SESSION_SECRET or SUPABASE_SERVICE_ROLE_KEY on Render/Vercel.'}
+                </p>
+              </div>
+            </div>
+
+            {systemStatus.cloudDbError && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {systemStatus.cloudDbError}
+              </div>
+            )}
+
+            <div className="space-y-2 rounded-lg border border-[#242436] bg-[#161622] p-3 text-xs">
+              <p className="font-semibold text-white">
+                Step 1 — Set Environment Variables on Render / Vercel:
+              </p>
+              <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#B5B5C7]">
+                <li>
+                  <code className="text-emerald-300">SUPABASE_URL</code> +{' '}
+                  <code className="text-emerald-300">SUPABASE_SERVICE_ROLE_KEY</code> (saves all videos, users, QR codes &amp; balances permanently in Supabase)
+                </li>
+                <li>
+                  <code className="text-emerald-300">SESSION_SECRET</code> (any 32+ random characters so users stay logged in across restarts)
+                </li>
+                <li>
+                  <code className="text-sky-300">VITE_SUPABASE_URL</code> +{' '}
+                  <code className="text-sky-300">VITE_SUPABASE_ANON_KEY</code> (optional, for Google Sign-In)
+                </li>
+              </ul>
+
+              <div className="pt-2">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <p className="font-semibold text-white">
+                    Step 2 — Run once in Supabase SQL Editor:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(APP_STATE_SQL).catch(() => {});
+                      setCopiedSql(true);
+                      window.setTimeout(() => setCopiedSql(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-[#2C2C40] bg-[#1E1E2E] px-2 py-1 text-[11px] text-white hover:bg-[#2A2A40]"
+                  >
+                    {copiedSql ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" /> Copied SQL
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" /> Copy SQL
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded-lg bg-[#0D0D14] p-2.5 font-mono text-[11px] text-emerald-300">
+                  {APP_STATE_SQL}
+                </pre>
+              </div>
+            </div>
+          </div>
+
+          {/* FULL JSON BACKUP EXPORT & RESTORE */}
+          <div className="rounded-xl border border-[#222232] bg-[#12121A] p-5 space-y-4 h-fit">
+            <div>
+              <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                <Download className="h-4 w-4 text-sky-400" />
+                Full Platform Backup &amp; Restore (.json)
+              </h3>
+              <p className="mt-1 text-xs text-[#8E8EA6]">
+                Download a complete snapshot of all videos, episodes, storage links, QR codes, VIP plans, wallet packages, and accounts — or restore from a saved backup file anytime.
+              </p>
+            </div>
+
+            {backupFeedback && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  backupFeedback.type === 'success'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                    : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                }`}
+              >
+                {backupFeedback.message}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  setBackupFeedback(null);
+                  const res = await downloadAuthenticatedCsv(
+                    '/api/admin/backup/export',
+                    `movieplay-backup-${new Date().toISOString().slice(0, 10)}.json`
+                  );
+                  if (res.ok) {
+                    setBackupFeedback({
+                      type: 'success',
+                      message: 'Full platform backup (.json) downloaded safely.',
+                    });
+                    showToast('Backup exported');
+                  } else {
+                    setBackupFeedback({
+                      type: 'error',
+                      message: res.error || 'Failed to export backup.',
+                    });
+                  }
+                }}
+                className="flex items-center justify-center gap-2 rounded-xl bg-sky-500/15 border border-sky-500/35 px-4 py-3 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+              >
+                <Download className="h-4 w-4" />
+                Export Full Backup (.json)
+              </button>
+
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#E11D48] px-4 py-3 text-xs font-semibold text-white hover:bg-[#BE123C]">
+                <Upload className="h-4 w-4" />
+                <span>{restoringBackup ? 'Restoring...' : 'Restore Backup (.json)'}</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  disabled={restoringBackup}
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setRestoringBackup(true);
+                    setBackupFeedback(null);
+                    try {
+                      const text = await file.text();
+                      const parsed = JSON.parse(text);
+                      const res = await apiRequest<{
+                        ok: boolean;
+                        token?: string;
+                        videosCount: number;
+                        usersCount: number;
+                      }>('/api/admin/backup/restore', {
+                        method: 'POST',
+                        body: parsed,
+                      });
+                      if (res.ok && res.data) {
+                        if (res.data.token) setAuthToken(res.data.token);
+                        await refreshState();
+                        setBackupFeedback({
+                          type: 'success',
+                          message: `Restored ${res.data.videosCount} videos and ${res.data.usersCount} accounts successfully!`,
+                        });
+                        showToast('Backup restored');
+                      } else {
+                        setBackupFeedback({
+                          type: 'error',
+                          message: res.error || 'Failed to restore backup file.',
+                        });
+                      }
+                    } catch {
+                      setBackupFeedback({
+                        type: 'error',
+                        message: 'Invalid JSON file. Please select a valid Movie Play Drama HD backup.',
+                      });
+                    } finally {
+                      setRestoringBackup(false);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="rounded-lg border border-[#242436] bg-[#161622] p-3 text-[11px] text-[#9E9EB3] space-y-1">
+              <p>
+                <strong className="text-white">Current Store:</strong> {videos.length} titles &middot;{' '}
+                {users.length} accounts &middot; {comments.length} comments
+              </p>
+              <p>
+                Your active Super Admin account is always preserved during a restore so you will never be locked out.
+              </p>
+            </div>
+          </div>
         </div>
       )}
     </div>

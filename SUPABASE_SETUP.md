@@ -44,18 +44,22 @@ Copy `.env.example` to `.env` (never commit `.env` or put server secrets into `V
 
 This application runs as a unified Node.js + Express server (`server.ts`) that serves both the `/api/*` backend and the compiled Vite frontend (`dist/`) on a single port (`3000` by default). **No Cloudflare services are used or required.**
 
-### Option A: Render / Railway / Fly.io / Google Cloud Run
+### Option A: Render / Railway / Fly.io / Google Cloud Run / Vercel
 1. Build command:
    ```bash
    npm ci && npm run build
    ```
-2. Start command:
+2. Start command (Render / Railway / Cloud Run):
    ```bash
    npm start
    ```
    (`package.json` runs `node server.ts` on Node.js 22+.)
-3. Set environment variables (`NODE_ENV=production`, `PORT=3000`, `SESSION_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, plus optional `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD`).
-4. Attach a persistent volume at `.data/` if using the local server store, or connect Supabase PostgreSQL for stateless horizontal scaling.
+3. **Prevent Data Loss & Automatic Logouts on Render/Vercel**:
+   Render Free Tier and Vercel serverless containers have ephemeral filesystems that reset on sleep, redeploy, or cold start. To keep all videos, users, QR settings, wallet balances, and login sessions permanently:
+   - Run `/supabase/schema.sql` (or the 6-line `public.app_state_store` SQL snippet shown in **Admin Studio → Roles & Support → Cloud DB & Backup**) in Supabase SQL Editor.
+   - Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SESSION_SECRET` (32+ random characters) in your Render/Vercel Environment Variables.
+   - Optionally set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for Google Sign-In.
+   - Once connected, `server.ts` automatically hydrates and flushes all platform data to Supabase (`public.app_state_store`) and keeps 30-day `HttpOnly; Secure; SameSite=None; Partitioned` sessions active across restarts.
 
 ### Option B: Linux VPS (Ubuntu / Debian) + Nginx + Let's Encrypt
 1. Install Node.js 22 LTS and Nginx.

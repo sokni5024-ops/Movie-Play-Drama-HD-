@@ -1,14 +1,5 @@
-const AUTH_TOKEN_KEY = 'mpdh_auth_token';
-
-function readStoredAuthToken(): string | null {
-  try {
-    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(AUTH_TOKEN_KEY) : null;
-  } catch {
-    return null;
-  }
-}
-
-let authToken: string | null = readStoredAuthToken();
+// Keep Bearer token strictly in JS memory; persistent sessions use HttpOnly Secure SameSite=None Partitioned cookies.
+let authToken: string | null = null;
 
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '')
   .trim()
@@ -21,14 +12,6 @@ function resolveApiUrl(path: string): string {
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-      else sessionStorage.removeItem(AUTH_TOKEN_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
 }
 
 export function getAuthToken(): string | null {
@@ -67,6 +50,7 @@ export async function apiRequest<T>(
 ): Promise<{ ok: boolean; status: number; data?: T; error?: string }> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
