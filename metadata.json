@@ -1,0 +1,6 @@
+{
+  "name": "Movie Play Drama HD",
+  "description": "A modern dark-theme video streaming platform for HD movies, multi-season drama series, and vertical Shorts with VIP preview unlocks, playlists, wallet, and admin catalog management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
