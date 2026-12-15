@@ -19,8 +19,15 @@ import {
   RefreshCw,
   Server,
   ExternalLink,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw as ResetIcon,
+  Expand,
+  Shrink,
+  Monitor,
+  RectangleVertical,
 } from 'lucide-react';
-import { VideoSource } from '../types';
+import { ThumbnailAspect, VideoSource } from '../types';
 import { formatDuration } from '../data/seedData';
 import { useLanguage } from '../i18n/LanguageContext';
 import {
@@ -38,11 +45,18 @@ interface AttemptedFailure {
   reason: string;
 }
 
+type PlayerFrameMode = '16:9' | '9:16' | '4:3' | 'full';
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3.0;
+const ZOOM_STEP = 0.1;
+
 interface CustomVideoPlayerProps {
   sources: VideoSource[];
   poster?: string;
   title: string;
   subtitle?: string;
+  preferredAspect?: ThumbnailAspect;
   fallbackDuration: number;
   initialTime?: number;
   isLockedVip: boolean;
@@ -64,6 +78,7 @@ export function CustomVideoPlayer({
   poster,
   title,
   subtitle,
+  preferredAspect,
   fallbackDuration,
   initialTime = 0,
   isLockedVip,
@@ -84,6 +99,11 @@ export function CustomVideoPlayer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const lastSavedRef = useRef<number>(0);
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+
+  const defaultFrameMode: PlayerFrameMode =
+    preferredAspect === '9:16' ? '9:16' : preferredAspect === '4:3' ? '4:3' : '16:9';
 
   const [sourceIndex, setSourceIndex] = useState(0);
   const [failedAttempts, setFailedAttempts] = useState<AttemptedFailure[]>([]);
@@ -99,9 +119,30 @@ export function CustomVideoPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [expandedFullView, setExpandedFullView] = useState(false);
+  const [frameMode, setFrameMode] = useState<PlayerFrameMode>(defaultFrameMode);
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
   const [controlsVisible, setControlsVisible] = useState(true);
   const [previewExpired, setPreviewExpired] = useState(false);
   const [embedPreviewElapsed, setEmbedPreviewElapsed] = useState(0);
+
+  const clampZoom = (value: number) =>
+    Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value)) * 100) / 100;
+
+  const updateZoom = useCallback((nextZoom: number) => {
+    const clamped = clampZoom(nextZoom);
+    setZoom(clamped);
+    if (clamped <= 1) {
+      setPan({ x: 0, y: 0 });
+    }
+  }, []);
+
+  const resetZoomAndPan = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
 
   const sourcesSignature = useMemo(
     () => sources.map((s) => `${s.id}:${s.url}:${s.status}:${s.priority}`).join('|'),
@@ -120,8 +161,35 @@ export function CustomVideoPlayer({
     const startAt = isLockedVip ? 0 : Math.min(initialTime, Math.max(0, fallbackDuration - 5));
     setCurrentTime(startAt);
     setIsPlaying(false);
+    setFrameMode(defaultFrameMode);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
     lastSavedRef.current = 0;
-  }, [sourcesSignature, title, subtitle, fallbackDuration, isLockedVip, initialTime, sources.length]);
+  }, [
+    sourcesSignature,
+    title,
+    subtitle,
+    fallbackDuration,
+    isLockedVip,
+    initialTime,
+    sources.length,
+    defaultFrameMode,
+  ]);
+
+  // Lock body scroll when in Full View overlay
+  useEffect(() => {
+    if (!expandedFullView) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExpandedFullView(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [expandedFullView]);
 
   const activeSource = sources[sourceIndex] || null;
   const resolved = useMemo(
@@ -380,6 +448,46 @@ export function CustomVideoPlayer({
     }
   };
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartRef.current = { dist: Math.hypot(dx, dy), zoom };
+      dragStartRef.current = null;
+    } else if (e.touches.length === 1 && zoom > 1) {
+      dragStartRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        panX: pan.x,
+        panY: pan.y,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchStartRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const nextDist = Math.hypot(dx, dy);
+      if (pinchStartRef.current.dist > 10) {
+        updateZoom(pinchStartRef.current.zoom * (nextDist / pinchStartRef.current.dist));
+      }
+    } else if (e.touches.length === 1 && dragStartRef.current && zoom > 1) {
+      const dx = e.touches[0].clientX - dragStartRef.current.x;
+      const dy = e.touches[0].clientY - dragStartRef.current.y;
+      const limit = 240 * (zoom - 1);
+      setPan({
+        x: Math.max(-limit, Math.min(limit, dragStartRef.current.panX + dx)),
+        y: Math.max(-limit, Math.min(limit, dragStartRef.current.panY + dy)),
+      });
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchStartRef.current = null;
+    dragStartRef.current = null;
+  };
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -388,6 +496,21 @@ export function CustomVideoPlayer({
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
       ) {
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        updateZoom(zoom + ZOOM_STEP);
+        return;
+      }
+      if (e.key === '-') {
+        e.preventDefault();
+        updateZoom(zoom - ZOOM_STEP);
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        resetZoomAndPan();
         return;
       }
       if (resolved?.kind === 'embed') return;
@@ -448,16 +571,33 @@ export function CustomVideoPlayer({
       : Math.max(0, Math.ceil(PREVIEW_LIMIT_SECONDS - currentTime));
   const hasEnoughCoins = userCoinBalance >= coinPrice;
 
+  const stageFrameClass = expandedFullView
+    ? 'fixed inset-0 z-50 h-dvh w-screen rounded-none border-0'
+    : isFullscreen
+    ? 'h-full w-full rounded-none border-0'
+    : frameMode === '9:16'
+    ? 'aspect-[9/16] w-full max-h-[82vh] sm:max-w-[460px] mx-auto rounded-2xl border border-[#252536]'
+    : frameMode === '4:3'
+    ? 'aspect-[4/3] w-full rounded-2xl border border-[#252536]'
+    : frameMode === 'full'
+    ? 'h-[76vh] min-h-[380px] max-h-[840px] w-full rounded-2xl border border-[#252536]'
+    : 'aspect-video w-full rounded-2xl border border-[#252536]';
+
+  const zoomPercent = Math.round(zoom * 100);
+
   return (
     <div className="space-y-3">
-      {/* Main 16:9 Cinema Stage */}
+      {/* Main Adaptive Cinema Stage */}
       <div
         ref={containerRef}
         onMouseMove={() => setControlsVisible(true)}
         onMouseLeave={() => {
           if (isPlaying && !speedMenuOpen) setControlsVisible(false);
         }}
-        className="group relative aspect-video w-full overflow-hidden rounded-2xl border border-[#252536] bg-black select-none shadow-2xl"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className={`group relative overflow-hidden bg-black select-none shadow-2xl transition-[height] duration-200 ${stageFrameClass}`}
       >
         {/* 1. Error State (No playable source or all sources failed) */}
         {allSourcesFailed || !resolved ? (
@@ -510,78 +650,104 @@ export function CustomVideoPlayer({
           </div>
         ) : resolved.kind === 'embed' ? (
           /* 2. Official Embed Player (Google Drive /preview, TeraBox /sharing/embed, YouTube/Vimeo) */
-          <div className="relative h-full w-full bg-black">
-            <iframe
-              key={`${resolved.source.id}-${retryToken}`}
-              src={resolved.playbackUrl}
-              title={title}
-              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-              allowFullScreen
-              referrerPolicy="no-referrer"
-              sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
-              className="h-full w-full border-0"
-            />
+          <div className="relative h-full w-full overflow-hidden bg-black">
+            <div
+              style={{
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transformOrigin: 'center center',
+              }}
+              className="h-full w-full transition-transform duration-150 ease-out"
+            >
+              <iframe
+                key={`${resolved.source.id}-${retryToken}`}
+                src={resolved.playbackUrl}
+                title={title}
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="no-referrer"
+                sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
+                className="h-full w-full border-0"
+              />
+            </div>
           </div>
         ) : (
           /* 3. Direct HTML5 Video & HLS (.m3u8) Player */
-          <video
-            ref={videoRef}
-            key={`${resolved.source.id}-${retryToken}`}
-            poster={poster || undefined}
-            playsInline
-            onClick={togglePlay}
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (Number.isFinite(v.duration) && v.duration > 0) {
-                setDuration(v.duration);
-                if (!isLockedVip && initialTime > 0 && initialTime < v.duration - 5) {
-                  v.currentTime = initialTime;
-                  setCurrentTime(initialTime);
+          <div className="relative h-full w-full overflow-hidden bg-black">
+            <video
+              ref={videoRef}
+              key={`${resolved.source.id}-${retryToken}`}
+              poster={poster || undefined}
+              playsInline
+              onClick={togglePlay}
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (Number.isFinite(v.duration) && v.duration > 0) {
+                  setDuration(v.duration);
+                  if (!isLockedVip && initialTime > 0 && initialTime < v.duration - 5) {
+                    v.currentTime = initialTime;
+                    setCurrentTime(initialTime);
+                  }
                 }
-              }
-            }}
-            onTimeUpdate={(e) => {
-              const v = e.currentTarget;
-              if (isLockedVip && v.currentTime >= PREVIEW_LIMIT_SECONDS) {
-                v.pause();
-                v.currentTime = PREVIEW_LIMIT_SECONDS;
-                setCurrentTime(PREVIEW_LIMIT_SECONDS);
+                // Auto-adapt frame for portrait videos if no explicit crop was set
+                if (v.videoWidth > 0 && v.videoHeight > 0 && v.videoHeight > v.videoWidth * 1.15) {
+                  setFrameMode('9:16');
+                }
+              }}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                if (isLockedVip && v.currentTime >= PREVIEW_LIMIT_SECONDS) {
+                  v.pause();
+                  v.currentTime = PREVIEW_LIMIT_SECONDS;
+                  setCurrentTime(PREVIEW_LIMIT_SECONDS);
+                  setIsPlaying(false);
+                  setPreviewExpired(true);
+                  return;
+                }
+                setCurrentTime(v.currentTime);
+              }}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => {
                 setIsPlaying(false);
-                setPreviewExpired(true);
-                return;
-              }
-              setCurrentTime(v.currentTime);
-            }}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => {
-              setIsPlaying(false);
-              if (onEnded) {
-                onEnded();
-              } else if (hasNextEpisode && onNextEpisode) {
-                onNextEpisode();
-              }
-            }}
-            onError={handleVideoElementError}
-            className="h-full w-full cursor-pointer object-contain bg-black"
-          />
+                if (onEnded) {
+                  onEnded();
+                } else if (hasNextEpisode && onNextEpisode) {
+                  onNextEpisode();
+                }
+              }}
+              onError={handleVideoElementError}
+              style={{
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transformOrigin: 'center center',
+              }}
+              className={`h-full w-full cursor-pointer bg-black transition-transform duration-150 ease-out ${
+                fitMode === 'cover' ? 'object-cover' : 'object-contain'
+              }`}
+            />
+          </div>
         )}
 
-        {/* Top Overlay: Title & Live VIP Free Preview Countdown */}
-        {!allSourcesFailed && resolved && (
+        {/* Top Overlay: Title (Direct/HLS only so Embed videos stay 100% unobstructed) + VIP Preview Countdown */}
+        {!allSourcesFailed && resolved && (resolved.kind !== 'embed' || (isLockedVip && !previewExpired)) && (
           <div
-            className={`pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/85 via-black/35 to-transparent p-4 transition-opacity duration-200 ${
-              controlsVisible || !isPlaying || isLockedVip || resolved.kind === 'embed'
-                ? 'opacity-100'
-                : 'opacity-0'
+            className={`pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 ${
+              resolved.kind !== 'embed'
+                ? 'bg-gradient-to-b from-black/85 via-black/35 to-transparent'
+                : ''
+            } p-3 sm:p-4 transition-opacity duration-200 ${
+              controlsVisible || !isPlaying || isLockedVip ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            <div className="min-w-0">
-              <p className="font-display text-sm sm:text-base font-bold text-white truncate drop-shadow">
-                {title}
-              </p>
-              {subtitle && <p className="text-xs text-white/75 truncate">{subtitle}</p>}
-            </div>
+            {resolved.kind !== 'embed' ? (
+              <div className="min-w-0">
+                <p className="font-display text-sm sm:text-base font-bold text-white truncate drop-shadow">
+                  {title}
+                </p>
+                {subtitle && <p className="text-xs text-white/75 truncate">{subtitle}</p>}
+              </div>
+            ) : (
+              <div />
+            )}
 
             {isLockedVip && !previewExpired && (
               <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-amber-400/40 bg-black/80 px-3 py-1.5 backdrop-blur-md shrink-0">
@@ -598,6 +764,66 @@ export function CustomVideoPlayer({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Floating Zoom & Exit Bar inside Expanded Full View / Native Fullscreen */}
+        {(expandedFullView || isFullscreen) && !allSourcesFailed && resolved && (
+          <div className="pointer-events-auto absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3 py-1.5 text-xs text-white shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => updateZoom(zoom - ZOOM_STEP)}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label={t('player.zoomOut')}
+              className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <input
+              type="range"
+              min={MIN_ZOOM}
+              max={MAX_ZOOM}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => updateZoom(Number(e.target.value))}
+              aria-label={t('player.zoom')}
+              className="h-1 w-20 sm:w-28 cursor-pointer accent-[#E11D48]"
+            />
+            <button
+              type="button"
+              onClick={() => updateZoom(zoom + ZOOM_STEP)}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label={t('player.zoomIn')}
+              className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+            <span className="min-w-[38px] text-center font-mono text-[11px] tabular-nums text-white/90">
+              {zoomPercent}%
+            </span>
+            {zoom !== 1 && (
+              <button
+                type="button"
+                onClick={resetZoomAndPan}
+                className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold hover:bg-white/20"
+              >
+                {t('player.resetZoom')}
+              </button>
+            )}
+            <div className="mx-0.5 h-4 w-px bg-white/20" />
+            <button
+              type="button"
+              onClick={() => {
+                if (isFullscreen) {
+                  document.exitFullscreen?.().catch(() => {});
+                }
+                setExpandedFullView(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-[#E11D48] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#BE123C] whitespace-nowrap"
+            >
+              <Shrink className="h-3 w-3" />
+              <span>{t('player.exitExpandView')}</span>
+            </button>
           </div>
         )}
 
@@ -862,6 +1088,120 @@ export function CustomVideoPlayer({
           </div>
         )}
       </div>
+
+      {/* Adaptive Display Frame & Free Zoom Controls Bar */}
+      {!allSourcesFailed && resolved && (
+        <div
+          data-testid="player-zoom-bar"
+          className="flex flex-col gap-2.5 rounded-xl border border-[#242434] bg-[#13131C] px-3.5 py-2.5 lg:flex-row lg:items-center lg:justify-between"
+        >
+          {/* Frame Aspect Presets + Fit/Fill + Full View */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#9E9EB3] mr-1">
+              <Monitor className="h-3.5 w-3.5 text-[#E11D48]" />
+              <span>{t('player.frameLabel')}</span>
+            </span>
+            {(
+              [
+                { id: '16:9', label: '16:9' },
+                { id: '9:16', label: '9:16' },
+                { id: '4:3', label: '4:3' },
+                { id: 'full', label: t('player.frameFull') },
+              ] as { id: PlayerFrameMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFrameMode(opt.id)}
+                className={`inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  frameMode === opt.id
+                    ? 'bg-white text-[#0B0B0F]'
+                    : 'border border-[#2A2A3D] bg-[#1A1A26] text-[#C6C6D6] hover:bg-[#232336] hover:text-white'
+                }`}
+              >
+                {opt.id === '9:16' && <RectangleVertical className="h-3 w-3" />}
+                <span>{opt.label}</span>
+              </button>
+            ))}
+
+            {resolved.kind !== 'embed' && (
+              <button
+                type="button"
+                onClick={() => setFitMode((m) => (m === 'contain' ? 'cover' : 'contain'))}
+                className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  fitMode === 'cover'
+                    ? 'bg-[#E11D48] text-white'
+                    : 'border border-[#2A2A3D] bg-[#1A1A26] text-[#C6C6D6] hover:text-white'
+                }`}
+              >
+                {fitMode === 'cover' ? t('player.fillScreen') : t('player.fitScreen')}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setExpandedFullView(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2A2A3D] bg-[#1A1A26] px-2.5 text-xs font-semibold text-white hover:bg-[#252538] whitespace-nowrap"
+            >
+              <Expand className="h-3.5 w-3.5 text-[#E11D48]" />
+              <span>{t('player.expandView')}</span>
+            </button>
+          </div>
+
+          {/* Free Zoom In / Zoom Out Controls (50% - 300%) */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-[#9E9EB3] whitespace-nowrap">
+              {t('player.zoom')}:
+            </span>
+            <button
+              type="button"
+              onClick={() => updateZoom(zoom - ZOOM_STEP)}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label={t('player.zoomOut')}
+              title={t('player.zoomOut')}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#2A2A3D] bg-[#1A1A26] text-white hover:bg-[#252538] disabled:opacity-40"
+            >
+              <ZoomOut className="h-4 w-4" />
+            </button>
+
+            <input
+              type="range"
+              min={MIN_ZOOM}
+              max={MAX_ZOOM}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => updateZoom(Number(e.target.value))}
+              aria-label={t('player.zoom')}
+              className="h-1.5 w-28 sm:w-36 cursor-pointer accent-[#E11D48]"
+            />
+
+            <button
+              type="button"
+              onClick={() => updateZoom(zoom + ZOOM_STEP)}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label={t('player.zoomIn')}
+              title={t('player.zoomIn')}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#2A2A3D] bg-[#1A1A26] text-white hover:bg-[#252538] disabled:opacity-40"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+
+            <span className="min-w-[44px] rounded-md bg-[#1A1A26] px-2 py-1 text-center font-mono text-xs font-bold text-white tabular-nums">
+              {zoomPercent}%
+            </span>
+
+            <button
+              type="button"
+              onClick={resetZoomAndPan}
+              disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2A2A3D] bg-[#1A1A26] px-2.5 text-xs font-semibold text-[#C6C6D6] hover:bg-[#252538] hover:text-white disabled:opacity-40 whitespace-nowrap"
+            >
+              <ResetIcon className="h-3.5 w-3.5" />
+              <span>{t('player.resetZoom')}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Multi-Source Selector & Authorized Playback Bar */}
       {sources.length > 0 && (

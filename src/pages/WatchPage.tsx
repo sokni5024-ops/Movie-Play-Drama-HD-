@@ -267,6 +267,7 @@ export function WatchPage() {
               poster={resolveThumbnailUrl(activeEpisode?.thumbnailUrl || video.backdropUrl || video.thumbnailUrl)}
               title={playerTitle}
               subtitle={playerSubtitle}
+              preferredAspect={video.type === 'short' ? '9:16' : video.thumbnailCrop?.aspect}
               fallbackDuration={activeEpisode ? activeEpisode.durationSeconds : video.durationSeconds}
               initialTime={savedHistoryEntry?.progressSeconds || 0}
               isLockedVip={isLockedVip}

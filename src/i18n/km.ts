@@ -211,6 +211,16 @@ export const km: Record<TranslationKey, string> = {
   'player.sources': 'ប្រភពវីដេអូ៖',
   'player.embedBlocked': 'វីដេអូមិនដើរ? សាកប្រភពបម្រុង',
   'player.openLink': 'បើកតំណ',
+  'player.zoom': 'ពង្រីក/បង្រួម',
+  'player.zoomIn': 'ពង្រីក',
+  'player.zoomOut': 'បង្រួម',
+  'player.resetZoom': 'កំណត់ដើម',
+  'player.fitScreen': 'សមល្មម',
+  'player.fillScreen': 'ពេញអេក្រង់',
+  'player.frameLabel': 'ទំហំអេក្រង់៖',
+  'player.frameFull': 'ពេញលេញ',
+  'player.expandView': 'មើលពេញ',
+  'player.exitExpandView': 'បិទពេញ',
 
   // Shorts Page
   'shorts.emptyTitle': 'មិនទាន់មានវីដេអូខ្លីទេ',

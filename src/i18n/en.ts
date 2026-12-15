@@ -210,6 +210,16 @@ export const en = {
   'player.sources': 'Sources:',
   'player.embedBlocked': 'Embed blocked? Try Backup',
   'player.openLink': 'Open Link',
+  'player.zoom': 'Zoom',
+  'player.zoomIn': 'Zoom In',
+  'player.zoomOut': 'Zoom Out',
+  'player.resetZoom': 'Reset',
+  'player.fitScreen': 'Fit',
+  'player.fillScreen': 'Fill',
+  'player.frameLabel': 'Frame:',
+  'player.frameFull': 'Full',
+  'player.expandView': 'Full View',
+  'player.exitExpandView': 'Exit Full',
 
   // Shorts Page
   'shorts.emptyTitle': 'No Shorts Available',
