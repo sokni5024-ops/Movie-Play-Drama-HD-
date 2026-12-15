@@ -1,5 +1,14 @@
-// In-memory session token only (never persisted to localStorage or sessionStorage)
-let authToken: string | null = null;
+const AUTH_TOKEN_KEY = 'mpdh_auth_token';
+
+function readStoredAuthToken(): string | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(AUTH_TOKEN_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let authToken: string | null = readStoredAuthToken();
 
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '')
   .trim()
@@ -12,6 +21,14 @@ function resolveApiUrl(path: string): string {
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+      else sessionStorage.removeItem(AUTH_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getAuthToken(): string | null {

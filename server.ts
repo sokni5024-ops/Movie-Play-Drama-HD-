@@ -105,6 +105,15 @@ const supabaseServer =
       })
     : null;
 
+// Can verify user Supabase JWTs with either service-role key or public anon key
+const supabaseAuthClient =
+  supabaseServer ||
+  (SUPABASE_URL && SUPABASE_ANON_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null);
+
 interface StoredUser extends UserAccount {
   passwordHash?: string;
   passwordSalt?: string;
@@ -341,6 +350,11 @@ function loadStore(): void {
       for (const u of store.users) {
         if (!u.referralCode || typeof u.referralCode !== 'string') {
           u.referralCode = generateUniqueReferralCode(store.users);
+          changed = true;
+        }
+        if (ENV_ADMIN_EMAIL && u.email.toLowerCase() === ENV_ADMIN_EMAIL && u.role !== 'super_admin') {
+          u.role = 'super_admin';
+          u.permissions = resolveEffectivePermissions('super_admin');
           changed = true;
         }
       }
@@ -589,15 +603,7 @@ interface AuthedRequest extends Request {
   user?: StoredUser;
 }
 
-async function resolveUserFromRequest(req: Request): Promise<StoredUser | undefined> {
-  const header = req.headers.authorization;
-  let token = '';
-  if (header && header.startsWith('Bearer ')) {
-    token = header.slice(7).trim();
-  } else {
-    const cookies = parseCookieHeader(req.headers.cookie);
-    token = (cookies[SESSION_COOKIE_NAME] || '').trim();
-  }
+async function resolveUserFromToken(token: string): Promise<StoredUser | undefined> {
   if (!token) return undefined;
 
   // 1. Try local HMAC token
@@ -606,27 +612,65 @@ async function resolveUserFromRequest(req: Request): Promise<StoredUser | undefi
     return store.users.find((u) => u.id === localUid);
   }
 
-  // 2. If Supabase Server Client is configured, verify Supabase JWT
-  if (supabaseServer) {
+  // 2. If Supabase client is configured (service role OR anon key), verify Supabase JWT
+  if (supabaseAuthClient) {
     try {
-      const { data, error } = await supabaseServer.auth.getUser(token);
+      const { data, error } = await supabaseAuthClient.auth.getUser(token);
       if (!error && data.user) {
         const email = (data.user.email || '').toLowerCase();
-        let existing = store.users.find((u) => u.id === data.user.id || u.email === email);
+        let existing = store.users.find((u) => u.id === data.user.id || (email && u.email === email));
+
+        // Resolve role/permissions from Supabase profiles table or ADMIN_BOOTSTRAP_EMAIL if available
+        let syncedRole: UserRole | undefined;
+        let syncedPermissions: AdminPermission[] | undefined;
+        let syncedName: string | undefined;
+
+        if (email && ENV_ADMIN_EMAIL && email === ENV_ADMIN_EMAIL) {
+          syncedRole = 'super_admin';
+          syncedPermissions = resolveEffectivePermissions('super_admin');
+        } else if (supabaseServer) {
+          try {
+            const { data: profileRow } = await supabaseServer
+              .from('profiles')
+              .select('role, permissions, display_name')
+              .eq('id', data.user.id)
+              .maybeSingle();
+            if (profileRow) {
+              const candidateRole = profileRow.role as UserRole | undefined;
+              if (
+                candidateRole &&
+                (candidateRole === 'viewer' || (ADMIN_ROLES as string[]).includes(candidateRole))
+              ) {
+                syncedRole = candidateRole;
+              }
+              if (Array.isArray(profileRow.permissions)) {
+                syncedPermissions = profileRow.permissions as AdminPermission[];
+              }
+              if (typeof profileRow.display_name === 'string' && profileRow.display_name.trim()) {
+                syncedName = profileRow.display_name.trim();
+              }
+            }
+          } catch {
+            // profiles table may not exist yet; continue with local store
+          }
+        }
+
         if (!existing && email) {
           const name =
+            syncedName ||
             (data.user.user_metadata?.full_name as string) ||
             (data.user.user_metadata?.name as string) ||
             email.split('@')[0];
+          const finalRole: UserRole = syncedRole || 'viewer';
           existing = {
             id: data.user.id,
             name,
             email,
-            role: 'viewer',
-            permissions: [],
+            role: finalRole,
+            permissions: resolveEffectivePermissions(finalRole, syncedPermissions),
             avatarInitials: makeInitials(name),
             bio: '',
-            isVip: false,
+            isVip: finalRole === 'super_admin',
             moneyBalanceCents: 0,
             coinBalance: 0,
             unlockedIds: [],
@@ -640,12 +684,32 @@ async function resolveUserFromRequest(req: Request): Promise<StoredUser | undefi
           };
           store.users.push(existing);
           saveStore();
+        } else if (existing && syncedRole && existing.role === 'viewer' && syncedRole !== 'viewer') {
+          existing.role = syncedRole;
+          existing.permissions = resolveEffectivePermissions(syncedRole, syncedPermissions);
+          saveStore();
         }
         return existing;
       }
     } catch {
       return undefined;
     }
+  }
+  return undefined;
+}
+
+async function resolveUserFromRequest(req: Request): Promise<StoredUser | undefined> {
+  const header = req.headers.authorization;
+  const bearerToken = header && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const cookieToken = (cookies[SESSION_COOKIE_NAME] || '').trim();
+
+  if (bearerToken) {
+    const fromBearer = await resolveUserFromToken(bearerToken);
+    if (fromBearer) return fromBearer;
+  }
+  if (cookieToken && cookieToken !== bearerToken) {
+    return resolveUserFromToken(cookieToken);
   }
   return undefined;
 }
@@ -664,8 +728,14 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
 }
 
 function requireAnyAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || !isAdminRole(req.user.role)) {
-    res.status(403).json({ error: 'Forbidden: admin authorization required' });
+  if (!req.user) {
+    res.status(401).json({ error: 'Session expired or not signed in. Please sign in again.' });
+    return;
+  }
+  if (!isAdminRole(req.user.role)) {
+    res.status(403).json({
+      error: `Forbidden: admin authorization required (signed in as ${req.user.email}, role: ${req.user.role})`,
+    });
     return;
   }
   next();
@@ -673,8 +743,14 @@ function requireAnyAdmin(req: AuthedRequest, res: Response, next: NextFunction) 
 
 function requirePermission(perm: AdminPermission) {
   return (req: AuthedRequest, res: Response, next: NextFunction) => {
-    if (!req.user || !hasPermission(req.user, perm)) {
-      res.status(403).json({ error: `Forbidden: missing required permission (${perm})` });
+    if (!req.user) {
+      res.status(401).json({ error: 'Session expired or not signed in. Please sign in again.' });
+      return;
+    }
+    if (!hasPermission(req.user, perm)) {
+      res.status(403).json({
+        error: `Forbidden: account ${req.user.email} (${req.user.role}) is missing required permission (${perm})`,
+      });
       return;
     }
     next();

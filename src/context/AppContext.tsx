@@ -343,6 +343,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const supabaseSubAttachedRef = useRef(false);
+  const authSourceRef = useRef<'local' | 'supabase' | null>(null);
 
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
     if (data.systemStatus.publicSupabaseUrl && data.systemStatus.publicSupabaseAnonKey) {
@@ -350,6 +351,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         data.systemStatus.publicSupabaseUrl,
         data.systemStatus.publicSupabaseAnonKey
       );
+    }
+    if (data.currentUser) {
+      authSourceRef.current =
+        data.currentUser.authProvider === 'local_server' ? 'local' : 'supabase';
     }
     setSystemStatus(data.systemStatus);
     setCurrentUser(data.currentUser);
@@ -394,9 +399,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const sb = getSupabaseClient();
       if (!sb || supabaseSubAttachedRef.current) return;
       supabaseSubAttachedRef.current = true;
-      const { data: sub } = sb.auth.onAuthStateChange((_evt, session) => {
-        setAuthToken(session?.access_token || null);
-        refreshState();
+      const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
+        if (session?.access_token) {
+          // Never let an idle INITIAL_SESSION override an already-active local admin session
+          if (event === 'INITIAL_SESSION' && authSourceRef.current === 'local') {
+            return;
+          }
+          authSourceRef.current = 'supabase';
+          setAuthToken(session.access_token);
+          refreshState();
+          return;
+        }
+        // Only clear token on explicit Supabase SIGNED_OUT when the active session was Supabase
+        if (event === 'SIGNED_OUT' && authSourceRef.current === 'supabase') {
+          authSourceRef.current = null;
+          setAuthToken(null);
+          refreshState();
+        }
       });
       unsubscribe = () => {
         supabaseSubAttachedRef.current = false;
@@ -409,7 +428,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const sbBefore = getSupabaseClient();
         if (sbBefore) {
           const { data } = await sbBefore.auth.getSession();
-          if (data.session?.access_token) {
+          if (data.session?.access_token && authSourceRef.current !== 'local') {
+            authSourceRef.current = 'supabase';
             setAuthToken(data.session.access_token);
           }
           attachSupabaseListener();
@@ -418,7 +438,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const sbAfter = getSupabaseClient();
         if (sbAfter && !sbBefore) {
           const { data } = await sbAfter.auth.getSession();
-          if (data.session?.access_token) {
+          if (data.session?.access_token && authSourceRef.current !== 'local') {
+            authSourceRef.current = 'supabase';
             setAuthToken(data.session.access_token);
             await refreshState();
           }
@@ -466,7 +487,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const sbRes = await signInWithSupabaseEmail(email, password);
         if (!sbRes.error) {
           const { data } = await sb.auth.getSession();
-          if (data.session?.access_token) setAuthToken(data.session.access_token);
+          if (data.session?.access_token) {
+            authSourceRef.current = 'supabase';
+            setAuthToken(data.session.access_token);
+          }
           await refreshState();
           showToast('Signed in via Supabase');
           return { ok: true };
@@ -477,7 +501,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: { email, password },
       });
       if (!res.ok || !res.data) return { ok: false, error: res.error || 'Invalid credentials' };
+      authSourceRef.current = 'local';
       setAuthToken(res.data.token);
+      if (sb) {
+        sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
       applyBootstrap(res.data.bootstrap);
       showToast('Welcome back!');
       return { ok: true };
@@ -492,7 +520,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const sbRes = await signUpWithSupabaseEmail(name, email, password);
         if (!sbRes.error) {
           const { data } = await sb.auth.getSession();
-          if (data.session?.access_token) setAuthToken(data.session.access_token);
+          if (data.session?.access_token) {
+            authSourceRef.current = 'supabase';
+            setAuthToken(data.session.access_token);
+          }
           await refreshState();
           showToast('Account created');
           return { ok: true };
@@ -505,6 +536,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: { name, email, password, referralCode: cleanRef || undefined },
       });
       if (!res.ok || !res.data) return { ok: false, error: res.error || 'Registration failed' };
+      authSourceRef.current = 'local';
       setAuthToken(res.data.token);
       applyBootstrap(res.data.bootstrap);
       setPendingReferralCode('');
@@ -519,6 +551,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const bootstrapSuperAdmin = useCallback(
     async (name: string, email: string, password: string) => {
+      const sb = getSupabaseClient();
       const res = await apiRequest<{ token: string; bootstrap: BootstrapPayload }>(
         '/api/auth/bootstrap-admin',
         { method: 'POST', body: { name, email, password } }
@@ -526,7 +559,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok || !res.data) {
         return { ok: false, error: res.error || 'Super Admin setup failed' };
       }
+      authSourceRef.current = 'local';
       setAuthToken(res.data.token);
+      if (sb) {
+        sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
       applyBootstrap(res.data.bootstrap);
       showToast('Super Admin initialized and signed in');
       return { ok: true };
@@ -546,6 +583,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    authSourceRef.current = null;
     if (isSupabaseReady()) await signOutSupabase();
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setAuthToken(null);
