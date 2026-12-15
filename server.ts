@@ -382,6 +382,32 @@ let hasHydratedFromCloud = false;
 let cloudWriteDirty = false;
 let activeHydrationPromise: Promise<void> | null = null;
 let cloudWriteChain: Promise<void> = Promise.resolve();
+let googleOAuthEnabledCache = false;
+let googleOAuthCheckedMs = 0;
+
+async function refreshGoogleOAuthStatus(force = false): Promise<void> {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_URL.startsWith('https://')) {
+    googleOAuthEnabledCache = false;
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - googleOAuthCheckedMs < 30_000) return;
+  googleOAuthCheckedMs = now;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Accept: 'application/json',
+      },
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { external?: Record<string, boolean> };
+      googleOAuthEnabledCache = Boolean(json?.external?.google);
+    }
+  } catch {
+    // Keep last known value on transient network error
+  }
+}
 
 function normalizeLoadedStore(parsed: Partial<StoreData>): boolean {
   store = {
@@ -1048,6 +1074,7 @@ function getSystemStatus() {
       hasAnonKey: Boolean(SUPABASE_ANON_KEY && SUPABASE_ANON_KEY.length >= 20),
       hasSessionSecret: Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 24),
     },
+    googleOAuthEnabled: googleOAuthEnabledCache,
     publicSupabaseUrl: hasPublicSupabase ? SUPABASE_URL : undefined,
     publicSupabaseAnonKey: hasPublicSupabase ? SUPABASE_ANON_KEY : undefined,
     serverTimeUtc: new Date().toISOString(),
@@ -1134,12 +1161,14 @@ function buildBootstrapPayload(user?: StoredUser) {
 // -----------------------------------------------------------------------------
 // System & Bootstrap Routes
 // -----------------------------------------------------------------------------
-app.get('/api/system/status', (_req, res) => {
+app.get('/api/system/status', async (_req, res) => {
   sweepVipExpirations();
+  await refreshGoogleOAuthStatus();
   res.json(getSystemStatus());
 });
 
-app.get('/api/bootstrap', attachUser, (req: AuthedRequest, res) => {
+app.get('/api/bootstrap', attachUser, async (req: AuthedRequest, res) => {
+  await refreshGoogleOAuthStatus();
   // Sliding 30-day HttpOnly session cookie renewal so active users never get randomly signed out
   if (req.user) {
     setSessionCookie(req, res, signSessionToken(req.user.id));
@@ -2955,7 +2984,7 @@ app.post('/api/admin/cloud/sync', attachUser, requireAuth, async (req: AuthedReq
     res.status(403).json({ error: 'Only Super Admin can trigger cloud database sync.' });
     return;
   }
-  await ensureStoreHydrated(true);
+  await Promise.all([ensureStoreHydrated(true), refreshGoogleOAuthStatus(true)]);
   if (supabaseServer && cloudDbStatus === 'connected') {
     cloudWriteDirty = true;
     await flushPendingCloudSave();

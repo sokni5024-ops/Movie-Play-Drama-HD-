@@ -428,6 +428,7 @@ export interface ServerSystemStatus {
     hasAnonKey: boolean;
     hasSessionSecret: boolean;
   };
+  googleOAuthEnabled?: boolean;
   publicSupabaseUrl?: string;
   publicSupabaseAnonKey?: string;
   serverTimeUtc: string;

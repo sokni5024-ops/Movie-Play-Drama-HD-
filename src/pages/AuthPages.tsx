@@ -123,22 +123,18 @@ export function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-4">
-          <button
-            type="button"
-            disabled={googleBusy}
-            onClick={handleGoogle}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#2C2C42] bg-[#181825] text-xs font-semibold text-white hover:bg-[#222234] disabled:opacity-50 transition-colors"
-          >
-            <span>
-              {googleBusy
-                ? 'Connecting to Google...'
-                : isSupabaseConnected
-                ? t('auth.continueGoogle')
-                : t('auth.googleRequiresSetup')}
-            </span>
-          </button>
-        </div>
+        {isSupabaseConnected && systemStatus.googleOAuthEnabled && (
+          <div className="mt-4">
+            <button
+              type="button"
+              disabled={googleBusy}
+              onClick={handleGoogle}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#2C2C42] bg-[#181825] text-xs font-semibold text-white hover:bg-[#222234] disabled:opacity-50 transition-colors"
+            >
+              <span>{googleBusy ? 'Connecting to Google...' : t('auth.continueGoogle')}</span>
+            </button>
+          </div>
+        )}
 
         <p className="mt-5 text-center text-xs text-[#9E9EB3]">
           {t('auth.newToPlatform')}{' '}

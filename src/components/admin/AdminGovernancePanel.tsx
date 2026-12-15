@@ -740,6 +740,29 @@ export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSigna
                     )}
                   </span>
                 </li>
+                <li className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      systemStatus.googleOAuthEnabled ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                  />
+                  <span>
+                    <strong className="text-white">Google Sign-In Provider</strong> —{' '}
+                    {systemStatus.googleOAuthEnabled ? (
+                      <strong className="text-emerald-300">Enabled in Supabase</strong>
+                    ) : (
+                      <span className="text-amber-200">
+                        Disabled in Supabase (turn ON in Supabase → Auth → Providers → Google; Callback URL:{' '}
+                        <code className="text-sky-300">
+                          {systemStatus.publicSupabaseUrl
+                            ? `${systemStatus.publicSupabaseUrl}/auth/v1/callback`
+                            : 'https://<project>.supabase.co/auth/v1/callback'}
+                        </code>
+                        )
+                      </span>
+                    )}
+                  </span>
+                </li>
               </ul>
 
               <div className="pt-2">
