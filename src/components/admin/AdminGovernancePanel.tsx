@@ -576,7 +576,10 @@ export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSigna
                 onClick={async () => {
                   setSyncingCloud(true);
                   setBackupFeedback(null);
-                  const res = await apiRequest<{ ok: boolean }>('/api/admin/cloud/sync', {
+                  const res = await apiRequest<{
+                    ok: boolean;
+                    systemStatus?: { cloudDbError?: string; cloudDbStatus?: string };
+                  }>('/api/admin/cloud/sync', {
                     method: 'POST',
                   });
                   await refreshState();
@@ -588,11 +591,13 @@ export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSigna
                     });
                     showToast('Cloud DB synced');
                   } else {
+                    const detail = res.data?.systemStatus?.cloudDbError;
                     setBackupFeedback({
                       type: 'error',
                       message:
+                        detail ||
                         res.error ||
-                        'Cloud DB is not active yet. Set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY and run the SQL below.',
+                        'Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY on this server (Render / Vercel → Environment Variables).',
                     });
                   }
                 }}
@@ -627,7 +632,7 @@ export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSigna
                           : ''
                       }`
                     : systemStatus.cloudDbStatus === 'table_missing'
-                    ? 'Supabase keys found, but table public.app_state_store is missing.'
+                    ? 'Supabase keys detected! Now run Step 2 SQL once in Supabase SQL Editor, then click Sync Now.'
                     : 'Local Disk Only — Render/Vercel restarts wipe local files.'}
                 </p>
               </div>
@@ -650,7 +655,7 @@ export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSigna
                 <p className="mt-1 text-[11px] opacity-90">
                   {systemStatus.sessionSecretPersistent
                     ? 'Persistent across server restarts (30-day HttpOnly cookie).'
-                    : 'Temporary in-memory key — set SESSION_SECRET or SUPABASE_SERVICE_ROLE_KEY on Render/Vercel.'}
+                    : 'Temporary in-memory key — add SESSION_SECRET or SUPABASE_SERVICE_ROLE_KEY in Render/Vercel Environment Variables.'}
                 </p>
               </div>
             </div>
@@ -663,19 +668,77 @@ export function AdminGovernancePanel({ openBackupSignal = 0 }: { openBackupSigna
 
             <div className="space-y-2 rounded-lg border border-[#242436] bg-[#161622] p-3 text-xs">
               <p className="font-semibold text-white">
-                Step 1 — Set Environment Variables on Render / Vercel:
+                Step 1 — Add Environment Variables in Render / Vercel Dashboard (GitHub does NOT copy secrets):
               </p>
-              <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#B5B5C7]">
-                <li>
-                  <code className="text-emerald-300">SUPABASE_URL</code> +{' '}
-                  <code className="text-emerald-300">SUPABASE_SERVICE_ROLE_KEY</code> (saves all videos, users, QR codes &amp; balances permanently in Supabase)
+              <ul className="space-y-1.5 text-[11px] text-[#B5B5C7]">
+                <li className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      systemStatus.envDiagnostics?.hasSupabaseUrl ? 'bg-emerald-400' : 'bg-rose-400'
+                    }`}
+                  />
+                  <span>
+                    <code className="text-emerald-300">SUPABASE_URL</code> —{' '}
+                    {systemStatus.envDiagnostics?.hasSupabaseUrl ? (
+                      <strong className="text-emerald-300">Detected</strong>
+                    ) : (
+                      <strong className="text-rose-300">Missing on this server</strong>
+                    )}{' '}
+                    (e.g. <code className="text-zinc-300">https://xxxx.supabase.co</code>)
+                  </span>
                 </li>
-                <li>
-                  <code className="text-emerald-300">SESSION_SECRET</code> (any 32+ random characters so users stay logged in across restarts)
+                <li className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      systemStatus.envDiagnostics?.hasServiceRoleKey
+                        ? 'bg-emerald-400'
+                        : 'bg-rose-400'
+                    }`}
+                  />
+                  <span>
+                    <code className="text-emerald-300">SUPABASE_SERVICE_ROLE_KEY</code> (or{' '}
+                    <code className="text-emerald-300">SUPABASE_SECRET_KEY</code>) —{' '}
+                    {systemStatus.envDiagnostics?.hasServiceRoleKey ? (
+                      <strong className="text-emerald-300">Detected</strong>
+                    ) : (
+                      <strong className="text-rose-300">Missing on this server</strong>
+                    )}
+                  </span>
                 </li>
-                <li>
-                  <code className="text-sky-300">VITE_SUPABASE_URL</code> +{' '}
-                  <code className="text-sky-300">VITE_SUPABASE_ANON_KEY</code> (optional, for Google Sign-In)
+                <li className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      systemStatus.envDiagnostics?.hasSessionSecret ||
+                      systemStatus.sessionSecretPersistent
+                        ? 'bg-emerald-400'
+                        : 'bg-amber-400'
+                    }`}
+                  />
+                  <span>
+                    <code className="text-emerald-300">SESSION_SECRET</code> —{' '}
+                    {systemStatus.envDiagnostics?.hasSessionSecret ? (
+                      <strong className="text-emerald-300">Detected</strong>
+                    ) : systemStatus.sessionSecretPersistent ? (
+                      <strong className="text-emerald-300">Auto-derived from Supabase Secret</strong>
+                    ) : (
+                      <strong className="text-amber-300">Missing (set 32+ random characters)</strong>
+                    )}
+                  </span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      systemStatus.envDiagnostics?.hasAnonKey ? 'bg-emerald-400' : 'bg-zinc-500'
+                    }`}
+                  />
+                  <span>
+                    <code className="text-sky-300">VITE_SUPABASE_ANON_KEY</code> —{' '}
+                    {systemStatus.envDiagnostics?.hasAnonKey ? (
+                      <strong className="text-emerald-300">Detected</strong>
+                    ) : (
+                      <span className="text-zinc-400">Optional (for Google Sign-In)</span>
+                    )}
+                  </span>
                 </li>
               </ul>
 

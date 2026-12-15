@@ -422,6 +422,12 @@ export interface ServerSystemStatus {
   cloudDbError?: string;
   sessionSecretPersistent?: boolean;
   isEphemeralHost?: boolean;
+  envDiagnostics?: {
+    hasSupabaseUrl: boolean;
+    hasServiceRoleKey: boolean;
+    hasAnonKey: boolean;
+    hasSessionSecret: boolean;
+  };
   publicSupabaseUrl?: string;
   publicSupabaseAnonKey?: string;
   serverTimeUtc: string;

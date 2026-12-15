@@ -77,13 +77,27 @@ function normalizeSupabaseUrl(raw: string): string {
   }
 }
 
-const SUPABASE_URL = normalizeSupabaseUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '');
+const SUPABASE_URL = normalizeSupabaseUrl(
+  process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_PROJECT_URL ||
+    ''
+);
 const SUPABASE_ANON_KEY = (
   process.env.VITE_SUPABASE_ANON_KEY ||
   process.env.SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
   ''
 ).trim();
-const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_SERVICE_KEY ||
+  ''
+).trim();
 const ENV_ADMIN_EMAIL = (process.env.ADMIN_BOOTSTRAP_EMAIL || '').trim().toLowerCase();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_BOOTSTRAP_PASSWORD || '').trim();
 const IS_RENDER = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
@@ -1028,6 +1042,12 @@ function getSystemStatus() {
     cloudDbError,
     sessionSecretPersistent: SESSION_SECRET_PERSISTENT,
     isEphemeralHost: IS_EPHEMERAL_HOST,
+    envDiagnostics: {
+      hasSupabaseUrl: Boolean(SUPABASE_URL && SUPABASE_URL.startsWith('https://')),
+      hasServiceRoleKey: Boolean(SUPABASE_SERVICE_ROLE_KEY && SUPABASE_SERVICE_ROLE_KEY.length >= 20),
+      hasAnonKey: Boolean(SUPABASE_ANON_KEY && SUPABASE_ANON_KEY.length >= 20),
+      hasSessionSecret: Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 24),
+    },
     publicSupabaseUrl: hasPublicSupabase ? SUPABASE_URL : undefined,
     publicSupabaseAnonKey: hasPublicSupabase ? SUPABASE_ANON_KEY : undefined,
     serverTimeUtc: new Date().toISOString(),
