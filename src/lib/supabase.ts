@@ -100,17 +100,43 @@ export async function signUpWithSupabaseEmail(name: string, email: string, passw
 }
 
 export async function signInWithSupabaseGoogle() {
-  if (!client) {
+  if (!client || !activeUrl || !activeAnonKey) {
     return {
       error:
         'Google OAuth requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY with Google Provider enabled in Supabase Dashboard.',
     };
   }
+
+  // Pre-flight check against /auth/v1/settings WITH the Supabase apikey header so we never
+  // redirect the user away to a raw JSON error page if Google Provider is disabled.
+  try {
+    const settingsRes = await fetch(`${activeUrl}/auth/v1/settings`, {
+      headers: {
+        apikey: activeAnonKey,
+        Accept: 'application/json',
+      },
+    });
+    if (settingsRes.ok) {
+      const settings = (await settingsRes.json()) as {
+        external?: Record<string, boolean>;
+      };
+      if (settings?.external && settings.external.google === false) {
+        return {
+          error:
+            'Google Sign-In is not turned ON in your Supabase Dashboard yet. Open Supabase → Authentication → Providers → Google, enable Google with your Google Client ID & Secret, then save. (Email & Password Sign-In works right now.)',
+        };
+      }
+    }
+  } catch {
+    // Proceed to standard signInWithOAuth if CORS/network blocks settings preflight
+  }
+
   const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
   const { data, error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo,
+      skipBrowserRedirect: true,
       queryParams: {
         access_type: 'offline',
         prompt: 'consent',
@@ -118,7 +144,18 @@ export async function signInWithSupabaseGoogle() {
     },
   });
   if (error) return { error: error.message };
-  return { url: data.url };
+  if (data?.url && typeof window !== 'undefined') {
+    try {
+      if (window.top && window.top !== window.self) {
+        window.top.location.href = data.url;
+      } else {
+        window.location.assign(data.url);
+      }
+    } catch {
+      window.location.assign(data.url);
+    }
+  }
+  return { url: data?.url };
 }
 
 export async function signOutSupabase() {

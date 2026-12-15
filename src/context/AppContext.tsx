@@ -573,6 +573,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithGoogle = useCallback(async () => {
     if (!isSupabaseReady()) {
+      const statusRes = await apiRequest<ServerSystemStatus>('/api/system/status');
+      if (
+        statusRes.ok &&
+        statusRes.data?.publicSupabaseUrl &&
+        statusRes.data?.publicSupabaseAnonKey
+      ) {
+        initRuntimeSupabase(
+          statusRes.data.publicSupabaseUrl,
+          statusRes.data.publicSupabaseAnonKey
+        );
+      }
+    }
+    if (!isSupabaseReady()) {
       return {
         ok: false,
         error: 'Google OAuth requires VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY with Google provider enabled.',

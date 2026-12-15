@@ -18,6 +18,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -39,7 +40,9 @@ export function LoginPage() {
 
   const handleGoogle = async () => {
     setError('');
+    setGoogleBusy(true);
     const res = await loginWithGoogle();
+    setGoogleBusy(false);
     if (!res.ok && res.error) setError(res.error);
   };
 
@@ -123,11 +126,16 @@ export function LoginPage() {
         <div className="mt-4">
           <button
             type="button"
+            disabled={googleBusy}
             onClick={handleGoogle}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#2C2C42] bg-[#181825] text-xs font-semibold text-white hover:bg-[#222234] transition-colors"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#2C2C42] bg-[#181825] text-xs font-semibold text-white hover:bg-[#222234] disabled:opacity-50 transition-colors"
           >
             <span>
-              {isSupabaseConnected ? t('auth.continueGoogle') : t('auth.googleRequiresSetup')}
+              {googleBusy
+                ? 'Connecting to Google...'
+                : isSupabaseConnected
+                ? t('auth.continueGoogle')
+                : t('auth.googleRequiresSetup')}
             </span>
           </button>
         </div>
