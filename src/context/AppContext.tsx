@@ -45,12 +45,14 @@ import {
   SEED_VIDEOS,
 } from '../data/seedData';
 import {
+  getSupabaseClient,
+  initRuntimeSupabase,
   isSupabaseConfigured,
+  isSupabaseReady,
   signInWithSupabaseEmail,
   signInWithSupabaseGoogle,
   signOutSupabase,
   signUpWithSupabaseEmail,
-  supabase,
 } from '../lib/supabase';
 import { apiRequest, generateIdempotencyKey, setAuthToken } from '../lib/api';
 import { hasPermission, isAdminRole } from '../utils/rbac';
@@ -340,7 +342,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const supabaseSubAttachedRef = useRef(false);
+
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
+    if (data.systemStatus.publicSupabaseUrl && data.systemStatus.publicSupabaseAnonKey) {
+      initRuntimeSupabase(
+        data.systemStatus.publicSupabaseUrl,
+        data.systemStatus.publicSupabaseAnonKey
+      );
+    }
     setSystemStatus(data.systemStatus);
     setCurrentUser(data.currentUser);
     setCategories(data.categories);
@@ -378,32 +388,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    const attachSupabaseListener = () => {
+      const sb = getSupabaseClient();
+      if (!sb || supabaseSubAttachedRef.current) return;
+      supabaseSubAttachedRef.current = true;
+      const { data: sub } = sb.auth.onAuthStateChange((_evt, session) => {
+        setAuthToken(session?.access_token || null);
+        refreshState();
+      });
+      unsubscribe = () => {
+        supabaseSubAttachedRef.current = false;
+        sub.subscription.unsubscribe();
+      };
+    };
+
     (async () => {
       try {
-        if (isSupabaseConfigured && supabase) {
-          const { data } = await supabase.auth.getSession();
+        const sbBefore = getSupabaseClient();
+        if (sbBefore) {
+          const { data } = await sbBefore.auth.getSession();
           if (data.session?.access_token) {
             setAuthToken(data.session.access_token);
           }
+          attachSupabaseListener();
         }
         await refreshState();
+        const sbAfter = getSupabaseClient();
+        if (sbAfter && !sbBefore) {
+          const { data } = await sbAfter.auth.getSession();
+          if (data.session?.access_token) {
+            setAuthToken(data.session.access_token);
+            await refreshState();
+          }
+          attachSupabaseListener();
+        }
       } finally {
         if (active) setAuthLoading(false);
       }
     })();
 
-    if (isSupabaseConfigured && supabase) {
-      const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
-        setAuthToken(session?.access_token || null);
-        refreshState();
-      });
-      return () => {
-        active = false;
-        sub.subscription.unsubscribe();
-      };
-    }
     return () => {
       active = false;
+      unsubscribe?.();
     };
   }, [refreshState]);
 
@@ -433,10 +461,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Auth Actions
   const login = useCallback(
     async (email: string, password: string) => {
-      if (isSupabaseConfigured && supabase) {
+      const sb = getSupabaseClient();
+      if (sb) {
         const sbRes = await signInWithSupabaseEmail(email, password);
         if (!sbRes.error) {
-          const { data } = await supabase.auth.getSession();
+          const { data } = await sb.auth.getSession();
           if (data.session?.access_token) setAuthToken(data.session.access_token);
           await refreshState();
           showToast('Signed in via Supabase');
@@ -458,10 +487,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const register = useCallback(
     async (name: string, email: string, password: string, referralCode?: string) => {
-      if (isSupabaseConfigured && supabase) {
+      const sb = getSupabaseClient();
+      if (sb) {
         const sbRes = await signUpWithSupabaseEmail(name, email, password);
         if (!sbRes.error) {
-          const { data } = await supabase.auth.getSession();
+          const { data } = await sb.auth.getSession();
           if (data.session?.access_token) setAuthToken(data.session.access_token);
           await refreshState();
           showToast('Account created');
@@ -505,7 +535,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithGoogle = useCallback(async () => {
-    if (!isSupabaseConfigured) {
+    if (!isSupabaseReady()) {
       return {
         ok: false,
         error: 'Google OAuth requires VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY with Google provider enabled.',
@@ -516,7 +546,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    if (isSupabaseConfigured) await signOutSupabase();
+    if (isSupabaseReady()) await signOutSupabase();
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setAuthToken(null);
     await refreshState();
@@ -1427,7 +1457,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: AppContextValue = {
     systemStatus,
-    isSupabaseConnected: systemStatus.supabaseConfigured,
+    isSupabaseConnected: systemStatus.supabaseConfigured || isSupabaseReady(),
     authLoading,
     refreshState,
     categories,

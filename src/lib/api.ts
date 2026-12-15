@@ -1,6 +1,15 @@
 // In-memory session token only (never persisted to localStorage or sessionStorage)
 let authToken: string | null = null;
 
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return API_BASE ? `${API_BASE}${path.startsWith('/') ? path : `/${path}`}` : path;
+}
+
 export function setAuthToken(token: string | null): void {
   authToken = token;
 }
@@ -54,7 +63,7 @@ export async function apiRequest<T>(
   headers['X-Visitor-Id'] = getVisitorSessionId();
 
   try {
-    const res = await fetch(path, {
+    const res = await fetch(resolveApiUrl(path), {
       method: options.method || 'GET',
       headers,
       credentials: 'include',
@@ -99,7 +108,7 @@ export async function downloadAuthenticatedCsv(
     headers.Authorization = `Bearer ${authToken}`;
   }
   try {
-    const res = await fetch(path, { headers, credentials: 'include' });
+    const res = await fetch(resolveApiUrl(path), { headers, credentials: 'include' });
     if (!res.ok) {
       const txt = await res.text();
       return { ok: false, error: txt || `Export failed (${res.status})` };

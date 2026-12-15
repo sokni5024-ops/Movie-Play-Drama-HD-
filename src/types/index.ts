@@ -417,6 +417,8 @@ export interface ServerSystemStatus {
   mode: 'supabase' | 'local_server';
   supabaseConfigured: boolean;
   supabaseServerKeyConfigured: boolean;
+  publicSupabaseUrl?: string;
+  publicSupabaseAnonKey?: string;
   serverTimeUtc: string;
   needsAdminBootstrap: boolean;
   envAdminConfigured: boolean;

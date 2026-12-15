@@ -1,39 +1,77 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
+const buildSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+const buildSupabaseAnonKey =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
-export const isSupabaseConfigured = Boolean(
-  supabaseUrl &&
-    supabaseAnonKey &&
-    supabaseUrl.startsWith('https://') &&
-    !supabaseUrl.includes('YOUR-PROJECT-REF')
-);
+function isValidSupabaseConfig(url: string, anonKey: string): boolean {
+  return Boolean(
+    url && anonKey && url.startsWith('https://') && !url.includes('YOUR-PROJECT-REF')
+  );
+}
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-      },
-    })
-  : null;
+let activeUrl = isValidSupabaseConfig(buildSupabaseUrl, buildSupabaseAnonKey)
+  ? buildSupabaseUrl
+  : '';
+let activeAnonKey = isValidSupabaseConfig(buildSupabaseUrl, buildSupabaseAnonKey)
+  ? buildSupabaseAnonKey
+  : '';
+
+let client: SupabaseClient | null =
+  activeUrl && activeAnonKey
+    ? createClient(activeUrl, activeAnonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+        },
+      })
+    : null;
+
+export const isSupabaseConfigured = Boolean(client);
+export const supabase: SupabaseClient | null = client;
+
+export function getSupabaseClient(): SupabaseClient | null {
+  return client;
+}
+
+export function isSupabaseReady(): boolean {
+  return Boolean(client);
+}
+
+export function initRuntimeSupabase(url?: string, anonKey?: string): SupabaseClient | null {
+  const cleanUrl = (url || '').trim();
+  const cleanKey = (anonKey || '').trim();
+  if (!isValidSupabaseConfig(cleanUrl, cleanKey)) return client;
+  if (client && activeUrl === cleanUrl && activeAnonKey === cleanKey) {
+    return client;
+  }
+  activeUrl = cleanUrl;
+  activeAnonKey = cleanKey;
+  client = createClient(cleanUrl, cleanKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+  return client;
+}
 
 export async function signInWithSupabaseEmail(email: string, password: string) {
-  if (!supabase) {
+  if (!client) {
     return { error: 'Supabase credentials are not configured.' };
   }
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await client.auth.signInWithPassword({ email, password });
   if (error) return { error: error.message };
   return { user: data.user, session: data.session };
 }
 
 export async function signUpWithSupabaseEmail(name: string, email: string, password: string) {
-  if (!supabase) {
+  if (!client) {
     return { error: 'Supabase credentials are not configured.' };
   }
-  const { data, error } = await supabase.auth.signUp({
+  const { data, error } = await client.auth.signUp({
     email,
     password,
     options: {
@@ -47,14 +85,14 @@ export async function signUpWithSupabaseEmail(name: string, email: string, passw
 }
 
 export async function signInWithSupabaseGoogle() {
-  if (!supabase) {
+  if (!client) {
     return {
       error:
         'Google OAuth requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY with Google Provider enabled in Supabase Dashboard.',
     };
   }
   const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
-  const { data, error } = await supabase.auth.signInWithOAuth({
+  const { data, error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo,
@@ -69,6 +107,6 @@ export async function signInWithSupabaseGoogle() {
 }
 
 export async function signOutSupabase() {
-  if (!supabase) return;
-  await supabase.auth.signOut();
+  if (!client) return;
+  await client.auth.signOut();
 }

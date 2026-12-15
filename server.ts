@@ -60,14 +60,21 @@ import {
 // Server-Only Configuration (Never exposed to frontend)
 // -----------------------------------------------------------------------------
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production';
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
-const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || '';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const IS_PROD = process.env.NODE_ENV === 'production' || IS_VERCEL;
+const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+const SUPABASE_ANON_KEY = (
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  ''
+).trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const ENV_ADMIN_EMAIL = (process.env.ADMIN_BOOTSTRAP_EMAIL || '').trim().toLowerCase();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_BOOTSTRAP_PASSWORD || '').trim();
-// Path-confined local store directory
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+// Path-confined local store directory (/tmp on Vercel serverless read-only FS)
+const DATA_DIR = IS_VERCEL
+  ? path.resolve('/tmp', '.movieplay_data')
+  : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.resolve(DATA_DIR, 'movieplay_store.json');
 const SESSION_SECRET_FILE = path.resolve(DATA_DIR, 'session_secret.key');
 
@@ -468,9 +475,11 @@ function sweepVipExpirations(): boolean {
 
 loadStore();
 sweepVipExpirations();
-setInterval(() => {
-  sweepVipExpirations();
-}, 60_000);
+if (!IS_VERCEL) {
+  setInterval(() => {
+    sweepVipExpirations();
+  }, 60_000).unref();
+}
 
 // -----------------------------------------------------------------------------
 // Express App, Security Headers & Sliding-Window Rate Limiters
@@ -480,9 +489,24 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '4mb' }));
 
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const origin = req.headers.origin;
+  if (origin && req.path.startsWith('/api/')) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Idempotency-Key, X-Visitor-Id'
+    );
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
   next();
 });
 
@@ -659,10 +683,18 @@ function requirePermission(perm: AdminPermission) {
 
 function getSystemStatus() {
   const hasSuperAdmin = store.users.some((u) => u.role === 'super_admin');
+  const hasPublicSupabase = Boolean(
+    SUPABASE_URL &&
+      SUPABASE_ANON_KEY &&
+      SUPABASE_URL.startsWith('https://') &&
+      !SUPABASE_URL.includes('YOUR-PROJECT-REF')
+  );
   return {
-    mode: SUPABASE_URL && SUPABASE_ANON_KEY ? ('supabase' as const) : ('local_server' as const),
-    supabaseConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
+    mode: hasPublicSupabase ? ('supabase' as const) : ('local_server' as const),
+    supabaseConfigured: hasPublicSupabase,
     supabaseServerKeyConfigured: Boolean(supabaseServer),
+    publicSupabaseUrl: hasPublicSupabase ? SUPABASE_URL : undefined,
+    publicSupabaseAnonKey: hasPublicSupabase ? SUPABASE_ANON_KEY : undefined,
     serverTimeUtc: new Date().toISOString(),
     needsAdminBootstrap: !hasSuperAdmin,
     envAdminConfigured: Boolean(ENV_ADMIN_EMAIL && ENV_ADMIN_PASSWORD),
@@ -2746,7 +2778,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL) {
+  startServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;
