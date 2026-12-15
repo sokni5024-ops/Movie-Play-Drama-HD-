@@ -11,23 +11,17 @@ import {
   Lock,
   CheckCircle2,
   UserPlus,
+  Copy,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { formatCurrencyCents } from '../utils/rbac';
 import { MoneyTopUpPackage } from '../types';
+import { QrCodeImage, imageFileToDataUrl } from '../components/QrCodeImage';
 
-function fileToDataUrl(file: File): Promise<string | null> {
-  return new Promise((resolve) => {
-    if (!file.type.startsWith('image/') || file.size > 1_200_000) {
-      resolve(null);
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
+async function fileToDataUrl(file: File): Promise<string | null> {
+  const { dataUrl } = await imageFileToDataUrl(file, 1200);
+  return dataUrl;
 }
 
 export function WalletPage() {
@@ -533,34 +527,71 @@ export function WalletPage() {
             </div>
 
             <div className="rounded-xl border border-[#28283B] bg-[#0F0F17] p-4 flex flex-col sm:flex-row gap-4 items-center">
-              {walletQrConfig.qrImageUrl ? (
-                <div className="rounded-xl bg-white p-2 shrink-0">
-                  <img
-                    src={walletQrConfig.qrImageUrl}
-                    alt="Money Wallet QR"
-                    className="h-36 w-36 object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-36 w-36 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-emerald-500/40 bg-[#161622] p-3 text-center">
-                  <QrCode className="h-8 w-8 text-emerald-400" />
-                  <span className="mt-1.5 text-[11px] text-[#A6A6BA]">
-                    {t('wallet.adminUploadQr')}
-                  </span>
-                </div>
-              )}
+              <QrCodeImage
+                src={walletQrConfig.qrImageUrl}
+                alt="Money Wallet QR"
+                sizeClassName="h-44 w-44"
+                fallbackText={t('wallet.adminUploadQr')}
+                accent="emerald"
+                allowZoom={true}
+                caption={`${walletQrConfig.label} — ${selectedPkg.name} (${formatCurrencyCents(selectedPkg.priceCents)})`}
+              />
 
-              <div className="text-xs space-y-1.5 text-[#D6D6E3]">
-                <p>
-                  <strong className="text-white">{t('vip.provider')}</strong> {walletQrConfig.providerName}
-                </p>
-                <p>
-                  <strong className="text-white">{t('vip.account')}</strong> {walletQrConfig.accountName}
-                </p>
-                <p className="font-mono">
-                  <strong className="font-sans text-white">{t('vip.numberId')}</strong>{' '}
-                  {walletQrConfig.accountNumber}
-                </p>
+              <div className="w-full flex-1 text-xs space-y-2 text-[#D6D6E3]">
+                <div className="rounded-lg border border-[#26263A] bg-[#151521] p-2.5 space-y-2">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
+                      {t('vip.provider')}
+                    </p>
+                    <p className="font-semibold text-white">{walletQrConfig.providerName || '—'}</p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-[#222234] pt-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
+                        {t('vip.account')}
+                      </p>
+                      <p className="font-semibold text-white break-words">
+                        {walletQrConfig.accountName || '—'}
+                      </p>
+                    </div>
+                    {walletQrConfig.accountName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(walletQrConfig.accountName);
+                          showToast('Account name copied');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[#2E2E44] bg-[#1C1C2B] px-2 py-1 text-[11px] font-medium text-[#D6D6E3] hover:text-white"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>Copy</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-[#222234] pt-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-wide text-[#8E8EA6]">
+                        {t('vip.numberId')}
+                      </p>
+                      <p className="font-mono text-sm font-bold text-emerald-300 break-all">
+                        {walletQrConfig.accountNumber || '—'}
+                      </p>
+                    </div>
+                    {walletQrConfig.accountNumber && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(walletQrConfig.accountNumber);
+                          showToast('Account number copied');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>Copy</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <p className="text-[11px] text-[#9E9EB3] leading-relaxed">
                   {walletQrConfig.instructions}
                 </p>
